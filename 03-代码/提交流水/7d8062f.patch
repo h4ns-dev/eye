@@ -1,0 +1,77 @@
+commit 7d8062fdd581493ea4da8fb7f252c03ba01431b6
+Author: eye眼 <eye@localhost>
+Date: 2026-09-20 17:42:42 +0800
+
+阶段 6：Android 端适配（息屏检测 / 三级提醒 / 通知 / 权限引导 / 图标）
+
+Windows 端的代码逻辑一行没动，只把几处 Windows 专有的文案改成平台中立。
+
+新增
+- 三个 Kotlin 原生桥（android/.../kotlin/com/eyeeye/eye/）：
+  · ScreenStateBridge —— ACTION_SCREEN_ON/OFF 广播 + PowerManager.isInteractive
+  · NotificationBridge —— 两条通知渠道（静音/有声）+ 全屏 Intent
+  · AndroidBridge —— 四项系统状态查询 + 六种系统设置跳转 + 屏幕常亮
+- lib/services/android_platform.dart —— 对应的 Dart 门面
+- 图标：make_android_icons.py 生成传统 + 自适应两套；通知栏小图标
+- Q7 落地：AppSettings.alertWithSound（默认关＝纯视觉）
+
+改动
+- ScreenStateService / NotificationService / WindowPresenter 加 Android 分支
+  （通道名与协议跟 Windows 完全一致，Dart 业务层零平台分支）
+- HomePage：中/重度提醒在 Android 后台时，先用全屏 Intent 通知把界面拉回来，
+  等 AppRuntime.waitForForeground() 再开始倒计时
+- AppRuntime：新增前台状态与等待前台（由 EyeApp 的 WidgetsBindingObserver 刷新）
+- 设置页：加「提醒时的声音」开关；Android 四项系统权限检查清单；
+  托盘卡片改为仅桌面端显示
+
+构建（三坑详见 docs 09 §5）
+- 修 Flutter 插件自带的 buildscript 绕过项目级镜像
+  → android/build.gradle.kts 补 allprojects { buildscript.repositories }
+- kotlin.incremental=false（pub cache 在 C 盘、项目在 D 盘 → 增量编译直接判失败）
+- 原生 Notification.Builder 没有 setSilent（那是 androidx 的），改用渠道 + setDefaults(0)
+
+验证
+- dart analyze lib：No issues found
+- flutter build apk --debug：✅ 157MB
+- flutter build windows --release：✅ 28MB（回归通过）
+
+文档：docs/09-Android端适配.md（新建）、docs/README.md、项目记忆
+
+
+ .gitignore                                         |   3 +
+ android/app/src/main/AndroidManifest.xml           |  45 ++-
+ .../main/kotlin/com/eyeeye/eye/AndroidBridge.kt    | 306 ++++++++++++++++++
+ .../src/main/kotlin/com/eyeeye/eye/MainActivity.kt |  35 +-
+ .../kotlin/com/eyeeye/eye/NotificationBridge.kt    | 243 ++++++++++++++
+ .../kotlin/com/eyeeye/eye/ScreenStateBridge.kt     | 139 ++++++++
+ .../src/main/res/drawable/ic_eye_notification.xml  |  20 ++
+ .../src/main/res/mipmap-anydpi-v26/ic_launcher.xml |  22 ++
+ .../app/src/main/res/mipmap-hdpi/ic_launcher.png   | Bin 544 -> 3752 bytes
+ .../res/mipmap-hdpi/ic_launcher_foreground.png     | Bin 0 -> 2923 bytes
+ .../app/src/main/res/mipmap-mdpi/ic_launcher.png   | Bin 442 -> 2494 bytes
+ .../res/mipmap-mdpi/ic_launcher_foreground.png     | Bin 0 -> 1987 bytes
+ .../app/src/main/res/mipmap-xhdpi/ic_launcher.png  | Bin 721 -> 5234 bytes
+ .../res/mipmap-xhdpi/ic_launcher_foreground.png    | Bin 0 -> 4411 bytes
+ .../app/src/main/res/mipmap-xxhdpi/ic_launcher.png | Bin 1031 -> 9005 bytes
+ .../res/mipmap-xxhdpi/ic_launcher_foreground.png   | Bin 0 -> 7057 bytes
+ .../src/main/res/mipmap-xxxhdpi/ic_launcher.png    | Bin 1443 -> 12657 bytes
+ .../res/mipmap-xxxhdpi/ic_launcher_foreground.png  | Bin 0 -> 9728 bytes
+ android/app/src/main/res/values/colors.xml         |  13 +
+ android/build.gradle.kts                           |  37 +++
+ android/gradle.properties                          |  19 ++
+ lib/app.dart                                       |  22 +-
+ lib/models/app_settings.dart                       |  26 +-
+ lib/models/reminder_strength.dart                  |  20 +-
+ lib/pages/home_page.dart                           |  50 ++-
+ lib/pages/settings_page.dart                       | 360 ++++++++++++++++++++-
+ lib/services/android_platform.dart                 | 176 ++++++++++
+ lib/services/app_runtime.dart                      |  68 ++++
+ lib/services/notification_service.dart             | 115 ++++++-
+ lib/services/screen_state_service.dart             |  46 ++-
+ lib/services/settings_controller.dart              |   5 +
+ lib/services/settings_service.dart                 |   4 +
+ lib/services/tray_service.dart                     |   3 +-
+ lib/services/window_presenter.dart                 |  95 +++++-
+ lib/theme/app_colors.dart                          |   6 +
+ lib/widgets/reminder_overlay.dart                  |  53 ++-
+ 36 files changed, 1858 insertions(+), 73 deletions(-)

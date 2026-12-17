@@ -1,0 +1,3854 @@
+From 7d8062fdd581493ea4da8fb7f252c03ba01431b6 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?eye=E7=9C=BC?= <eye@localhost>
+Date: Sun, 20 Sep 2026 17:42:42 +0800
+Subject: [PATCH] =?UTF-8?q?=E9=98=B6=E6=AE=B5=206=EF=BC=9AAndroid=20?=
+ =?UTF-8?q?=E7=AB=AF=E9=80=82=E9=85=8D=EF=BC=88=E6=81=AF=E5=B1=8F=E6=A3=80?=
+ =?UTF-8?q?=E6=B5=8B=20/=20=E4=B8=89=E7=BA=A7=E6=8F=90=E9=86=92=20/=20?=
+ =?UTF-8?q?=E9=80=9A=E7=9F=A5=20/=20=E6=9D=83=E9=99=90=E5=BC=95=E5=AF=BC?=
+ =?UTF-8?q?=20/=20=E5=9B=BE=E6=A0=87=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Windows 端的代码逻辑一行没动，只把几处 Windows 专有的文案改成平台中立。
+
+新增
+- 三个 Kotlin 原生桥（android/.../kotlin/com/eyeeye/eye/）：
+  · ScreenStateBridge —— ACTION_SCREEN_ON/OFF 广播 + PowerManager.isInteractive
+  · NotificationBridge —— 两条通知渠道（静音/有声）+ 全屏 Intent
+  · AndroidBridge —— 四项系统状态查询 + 六种系统设置跳转 + 屏幕常亮
+- lib/services/android_platform.dart —— 对应的 Dart 门面
+- 图标：make_android_icons.py 生成传统 + 自适应两套；通知栏小图标
+- Q7 落地：AppSettings.alertWithSound（默认关＝纯视觉）
+
+改动
+- ScreenStateService / NotificationService / WindowPresenter 加 Android 分支
+  （通道名与协议跟 Windows 完全一致，Dart 业务层零平台分支）
+- HomePage：中/重度提醒在 Android 后台时，先用全屏 Intent 通知把界面拉回来，
+  等 AppRuntime.waitForForeground() 再开始倒计时
+- AppRuntime：新增前台状态与等待前台（由 EyeApp 的 WidgetsBindingObserver 刷新）
+- 设置页：加「提醒时的声音」开关；Android 四项系统权限检查清单；
+  托盘卡片改为仅桌面端显示
+
+构建（三坑详见 docs 09 §5）
+- 修 Flutter 插件自带的 buildscript 绕过项目级镜像
+  → android/build.gradle.kts 补 allprojects { buildscript.repositories }
+- kotlin.incremental=false（pub cache 在 C 盘、项目在 D 盘 → 增量编译直接判失败）
+- 原生 Notification.Builder 没有 setSilent（那是 androidx 的），改用渠道 + setDefaults(0)
+
+验证
+- dart analyze lib：No issues found
+- flutter build apk --debug：✅ 157MB
+- flutter build windows --release：✅ 28MB（回归通过）
+
+文档：docs/09-Android端适配.md（新建）、docs/README.md、项目记忆
+---
+ .gitignore                                    |   3 +
+ android/app/src/main/AndroidManifest.xml      |  45 ++-
+ .../kotlin/com/eyeeye/eye/AndroidBridge.kt    | 306 +++++++++++++++
+ .../kotlin/com/eyeeye/eye/MainActivity.kt     |  35 +-
+ .../com/eyeeye/eye/NotificationBridge.kt      | 243 ++++++++++++
+ .../com/eyeeye/eye/ScreenStateBridge.kt       | 139 +++++++
+ .../main/res/drawable/ic_eye_notification.xml |  20 +
+ .../res/mipmap-anydpi-v26/ic_launcher.xml     |  22 ++
+ .../src/main/res/mipmap-hdpi/ic_launcher.png  | Bin 544 -> 3752 bytes
+ .../mipmap-hdpi/ic_launcher_foreground.png    | Bin 0 -> 2923 bytes
+ .../src/main/res/mipmap-mdpi/ic_launcher.png  | Bin 442 -> 2494 bytes
+ .../mipmap-mdpi/ic_launcher_foreground.png    | Bin 0 -> 1987 bytes
+ .../src/main/res/mipmap-xhdpi/ic_launcher.png | Bin 721 -> 5234 bytes
+ .../mipmap-xhdpi/ic_launcher_foreground.png   | Bin 0 -> 4411 bytes
+ .../main/res/mipmap-xxhdpi/ic_launcher.png    | Bin 1031 -> 9005 bytes
+ .../mipmap-xxhdpi/ic_launcher_foreground.png  | Bin 0 -> 7057 bytes
+ .../main/res/mipmap-xxxhdpi/ic_launcher.png   | Bin 1443 -> 12657 bytes
+ .../mipmap-xxxhdpi/ic_launcher_foreground.png | Bin 0 -> 9728 bytes
+ android/app/src/main/res/values/colors.xml    |  13 +
+ android/build.gradle.kts                      |  37 ++
+ android/gradle.properties                     |  19 +
+ lib/app.dart                                  |  22 +-
+ lib/models/app_settings.dart                  |  26 +-
+ lib/models/reminder_strength.dart             |  20 +-
+ lib/pages/home_page.dart                      |  50 ++-
+ lib/pages/settings_page.dart                  | 360 +++++++++++++++++-
+ lib/services/android_platform.dart            | 176 +++++++++
+ lib/services/app_runtime.dart                 |  68 ++++
+ lib/services/notification_service.dart        | 115 +++++-
+ lib/services/screen_state_service.dart        |  46 ++-
+ lib/services/settings_controller.dart         |   5 +
+ lib/services/settings_service.dart            |   4 +
+ lib/services/tray_service.dart                |   3 +-
+ lib/services/window_presenter.dart            |  95 ++++-
+ lib/theme/app_colors.dart                     |   6 +
+ lib/widgets/reminder_overlay.dart             |  53 ++-
+ 36 files changed, 1858 insertions(+), 73 deletions(-)
+ create mode 100644 android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
+ create mode 100644 android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
+ create mode 100644 android/app/src/main/kotlin/com/eyeeye/eye/ScreenStateBridge.kt
+ create mode 100644 android/app/src/main/res/drawable/ic_eye_notification.xml
+ create mode 100644 android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+ create mode 100644 android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png
+ create mode 100644 android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png
+ create mode 100644 android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png
+ create mode 100644 android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png
+ create mode 100644 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+ create mode 100644 android/app/src/main/res/values/colors.xml
+ create mode 100644 lib/services/android_platform.dart
+
+diff --git a/.gitignore b/.gitignore
+index 79f7eca..72df446 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -43,6 +43,9 @@ app.*.map.json
+ /android/app/debug
+ /android/app/profile
+ /android/app/release
++# Gradle 的 reports 目录 —— 主 buildDir 已被 android/build.gradle.kts 改到
++# 项目根的 build/ 下，但部分插件仍会在 android/ 下留一份，别提交
++/android/build/
+ 
+ # Widget Preview related
+ .widget_preview/
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 65ba635..458d85d 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -1,6 +1,49 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
++
++    <!-- ══════════════════════════════════════════════════════════
++         eye眼 · Android 权限清单
++         ══════════════════════════════════════════════════════════
++
++         一条一条说清楚为什么要，省得日后再回来猜：
++
++         · POST_NOTIFICATIONS
++             轻度提醒就是一条系统通知。Android 13（API 33）起发通知要
++             运行时授权，没这条权限通知会被系统**静默丢弃**（不报错）。
++             对应 Dart 侧 NotificationService 的 Android 分支。
++
++         · VIBRATE / WAKE_LOCK
++             震动提醒 + 重度提醒时把屏幕点亮。WAKE_LOCK 只用于
++             「提醒期间别让屏幕睡过去」，用完立刻释放。
++
++         · USE_FULL_SCREEN_INTENT
++             App 在后台（用户正在刷别的软件）时，**唯一**官方允许的
++             「把界面强行拉到前台」的方式。少了它，中/重度提醒就只能在
++             用户主动切回 eye眼时才能看到 —— 等于没有强制力。
++             ⚠️ Android 14（API 34）起系统默认只给闹钟 / 通话类应用，
++             普通应用需要用户在设置里单独放行，见 AndroidBridge。
++
++         · REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
++             申请加入「电池优化白名单」。不加的话，国产 ROM 会在息屏后
++             把进程冻起来 —— 计时原地停住，早上醒来也不会提醒。
++
++         · RECEIVE_BOOT_COMPLETED
++             开机自启（Android 上叫「自启动」）。⚠️ 国产 ROM 还要用户在
++             系统设置里手动放行，App 自己说了不算。
++
++         · SCHEDULE_EXACT_ALARM：**故意不要**。
++             本应用用「时间戳差值」计时，不需要系统级精确闹钟。
++             多要一个高危权限只会让用户多一层犹豫。
++         ══════════════════════════════════════════════════════════ -->
++
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.VIBRATE" />
++    <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
++    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++
+     <application
+-        android:label="eye"
++        android:label="eye眼"
+         android:name="${applicationName}"
+         android:icon="@mipmap/ic_launcher">
+         <activity
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt b/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
+new file mode 100644
+index 0000000..6d0c3c4
+--- /dev/null
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
+@@ -0,0 +1,306 @@
++package com.eyeeye.eye
++
++import android.Manifest
++import android.annotation.SuppressLint
++import android.app.Activity
++import android.app.NotificationManager
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.net.Uri
++import android.os.Build
++import android.os.PowerManager
++import android.provider.Settings
++import android.view.WindowManager
++import io.flutter.plugin.common.BinaryMessenger
++import io.flutter.plugin.common.MethodChannel
++import java.lang.ref.WeakReference
++
++/**
++ * eye眼 · Android 平台杂务桥
++ *
++ * 这里放的都是「必须要原生 Context / Activity 才能干」的事，
++ * 分三类：
++ *
++ * 1. **查各种权限状态** —— 交给设置页显示成一张「保活检查清单」
++ * 2. **跳到对应的系统设置页** —— 用户自己点一下就能放行
++ * 3. **屏幕常亮开关** —— 提醒的那 1 分钟里别让屏幕自己睡过去
++ *
++ * ## 为什么只「查」和「跳」，不「偷偷申请」
++ *
++ * 除了通知权限（`POST_NOTIFICATIONS`）可以走标准运行时弹窗，
++ * 其余几项在国产 ROM 上**没有统一的申请 API** —— 自启动、后台弹出界面、
++ * 电池优化白名单，各家都在自己的设置里，且大多不允许第三方直接跳转申请。
++ * 与其写一堆注定失败的自动申请，不如老实给用户一张清单，
++ * 每一项标明「为什么需要」+ 一个「去设置」按钮。
++ *
++ * ## Activity 引用为什么用 WeakReference
++ *
++ * 这个 object 是进程级单例，活的时间比任何 Activity 都长。
++ * 直接持有 Activity 强引用，屏幕旋转一次就泄漏一个。
++ */
++object AndroidBridge {
++
++    /** 与 `lib/services/android_permissions.dart` 里的常量必须一致 */
++    private const val CHANNEL_NAME = "eye/android"
++
++    /** 通知权限的请求码，回执在 MainActivity.onRequestPermissionsResult */
++    const val REQUEST_CODE_NOTIFICATION = 2001
++
++    private var channel: MethodChannel? = null
++    private var activityRef: WeakReference<Activity>? = null
++
++    private val activity: Activity? get() = activityRef?.get()
++
++    fun attach(messenger: BinaryMessenger, activity: Activity) {
++        activityRef = WeakReference(activity)
++        val ctx = activity.applicationContext
++
++        channel?.setMethodCallHandler(null)
++        channel = MethodChannel(messenger, CHANNEL_NAME).also { ch ->
++            ch.setMethodCallHandler { call, result ->
++                when (call.method) {
++                    "getStatus" -> result.success(collectStatus(ctx))
++
++                    "requestNotifications" -> {
++                        requestNotificationPermission()
++                        result.success(null)
++                    }
++
++                    "openNotificationSettings" ->
++                        result.success(open(ctx, appNotificationSettingsIntent(ctx)))
++
++                    "openIgnoreBatteryOptimizations" ->
++                        result.success(open(ctx, ignoreBatteryIntent(ctx)))
++
++                    "openFullScreenIntentSettings" ->
++                        result.success(open(ctx, fullScreenIntentIntent(ctx)))
++
++                    "openAutoStartSettings" ->
++                        result.success(open(ctx, autoStartIntent(ctx)))
++
++                    "openAppSettings" ->
++                        result.success(open(ctx, appDetailsIntent(ctx)))
++
++                    "setKeepScreenOn" -> {
++                        setKeepScreenOn(call.argument<Boolean>("on") ?: false)
++                        result.success(null)
++                    }
++
++                    else -> result.notImplemented()
++                }
++            }
++        }
++    }
++
++    // ══════════════════════════════════════════════════════════
++    // 1 · 权限状态
++    // ══════════════════════════════════════════════════════════
++
++    /**
++     * 汇总当前所有「会影响到提醒能不能弹出来」的系统状态。
++     *
++     * 字段含义都按**用户视角**取名（`xxxOk = true` 表示这一项不用管了），
++     * Dart 侧直接拿来画勾和叉，不做二次推断。
++     */
++    private fun collectStatus(context: Context): Map<String, Boolean> {
++        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
++        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
++
++        // ① 通知总开关（用户可能整个把 eye眼的通知关掉了）
++        val notificationsEnabled = nm?.areNotificationsEnabled() ?: false
++
++        // ② 通知的运行时权限（Android 13+ 才有这一层，低版本恒为已授予）
++        val notificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
++                    PackageManager.PERMISSION_GRANTED
++        } else {
++            true
++        }
++
++        // ③ 电池优化白名单。⚠️ 注意这里取的是 isIgnoringBatteryOptimizations
++        //    （已经在白名单里 = true），直觉上容易搞反
++        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
++
++        // ④ 全屏 Intent 是否被系统放行 —— Android 14 起普通应用默认不给，
++        //    没过这一关，App 在后台时重度提醒就只能退化成一条普通横幅
++        val fullScreenIntentOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++            nm?.canUseFullScreenIntent() ?: false
++        } else {
++            true
++        }
++
++        return mapOf(
++            "notificationsEnabled" to notificationsEnabled,
++            "notificationPermission" to notificationPermission,
++            "batteryUnrestricted" to batteryUnrestricted,
++            "fullScreenIntent" to fullScreenIntentOk,
++        )
++    }
++
++    /**
++     * 弹系统的通知权限对话框（只对 Android 13+ 有意义）。
++     *
++     * ⚠️ **不回执**。这是刻意的：授权结果在 `onRequestPermissionsResult`
++     * 里拿得到，但把它一路送回 Dart 需要额外维护一份挂起的 result，
++     * 而 Dart 侧回到前台时本来就会重新查一次状态（见设置页的
++     * `didChangeAppLifecycleState`）。少一条链路就少一处能出错的地方。
++     */
++    private fun requestNotificationPermission() {
++        val act = activity ?: return
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
++        try {
++            act.requestPermissions(
++                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
++                REQUEST_CODE_NOTIFICATION,
++            )
++        } catch (e: Exception) {
++            // 申请失败就去设置页，用户手动开
++            open(act, appNotificationSettingsIntent(act))
++        }
++    }
++
++    // ══════════════════════════════════════════════════════════
++    // 2 · 各类系统设置页
++    // ══════════════════════════════════════════════════════════
++
++    /** 打开一个 Intent；返回是否真的跳过去了 */
++    private fun open(context: Context, intent: Intent?): Boolean {
++        if (intent == null) return false
++        return try {
++            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++            context.startActivity(intent)
++            true
++        } catch (e: Exception) {
++            // 目标设置页在某些 ROM 上不存在 —— 由 Dart 侧兜底提示
++            false
++        }
++    }
++
++    /** 本应用的通知设置页 */
++    private fun appNotificationSettingsIntent(context: Context): Intent =
++        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
++            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
++        }
++
++    /** 本应用的应用详情页（所有权限的入口，国产 ROM 的兜底选择） */
++    private fun appDetailsIntent(context: Context): Intent =
++        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
++            data = Uri.parse("package:${context.packageName}")
++        }
++
++    /**
++     * 「允许电池优化」——也就是把本应用从电池优化里**排除**。
++     *
++     * 这是 Android 官方的标准入口（`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`），
++     * 会弹一个系统对话框，用户点「允许」即可，比自己去设置里翻快得多。
++     */
++    @SuppressLint("BatteryLife")
++    private fun ignoreBatteryIntent(context: Context): Intent =
++        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
++            data = Uri.parse("package:${context.packageName}")
++        }
++
++    /**
++     * 「允许全屏通知」—— Android 14 起普通应用要单独开的一级。
++     * 低版本没有这个页面，返回 null 由调用方兜底到应用详情页。
++     */
++    private fun fullScreenIntentIntent(context: Context): Intent? =
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
++                data = Uri.parse("package:${context.packageName}")
++            }
++        } else {
++            null
++        }
++
++    /**
++     * 自启动管理页。
++     *
++     * ⚠️ **没有标准 API** —— 这段是各家 ROM 的组件名拼盘，属于行业惯例做法。
++     * 依次试，谁能开就开谁，全都不行就退回到本应用的应用详情页
++     * （国产 ROM 的自启动开关大多也能在那里面翻到）。
++     *
++     * 顺序按国内用户分布排：小米 → 华为/荣耀 → OPPO → vivo → 三星 → 魅族。
++     */
++    private fun autoStartIntent(context: Context): Intent {
++        val candidates = listOf(
++            // 小米 / 红米（MIUI、HyperOS）
++            "com.miui.securitycenter" to
++                    "com.miui.permcenter.autostart.AutoStartManagementActivity",
++            // 华为 / 荣耀
++            "com.huawei.systemmanager" to
++                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
++            "com.huawei.systemmanager" to
++                    "com.huawei.systemmanager.optimize.process.ProtectActivity",
++            // OPPO / 一加 / realme（ColorOS）
++            "com.coloros.safecenter" to
++                    "com.coloros.safecenter.permission.startup.StartupAppListActivity",
++            "com.coloros.safecenter" to
++                    "com.coloros.safecenter.startupapp.StartupAppListActivity",
++            "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
++            // vivo（OriginOS / FuntouchOS）
++            "com.vivo.permissionmanager" to
++                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
++            "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
++            // 三星（One UI）
++            "com.samsung.android.lool" to
++                    "com.samsung.android.sm.ui.battery.BatteryActivity",
++            // 魅族（Flyme）
++            "com.meizu.safe" to "com.meizu.safe.permission.SmartBGActivity",
++            // 联想
++            "com.lenovo.security" to "com.lenovo.security.purebackground.PureBackgroundActivity",
++            // 华硕
++            "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity",
++        )
++
++        for ((pkg, cls) in candidates) {
++            try {
++                val intent = Intent().apply {
++                    component = ComponentName(pkg, cls)
++                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                }
++                // 先问系统认不认这个页面，认了再跳 —— 直接 startActivity
++                // 会抛异常，一次只能试一个，太慢
++                if (context.packageManager.resolveActivity(intent, 0) != null) {
++                    return intent
++                }
++            } catch (e: Exception) {
++                // 继续试下一个
++            }
++        }
++
++        // 一个都不认识 → 退回本应用详情页
++        return appDetailsIntent(context)
++    }
++
++    // ══════════════════════════════════════════════════════════
++    // 3 · 屏幕常亮
++    // ══════════════════════════════════════════════════════════
++
++    /**
++     * 提醒的这 1 分钟里让屏幕保持亮着。
++     *
++     * 不加这个的话，用户没碰手机时系统到点会自己息屏 —— 屏幕一息，
++     * `ScreenStateService` 就会判成「用户离开了」，计时暂停、
++     * 提醒界面上也会跳出「屏幕已关闭」的提示，观感很怪。
++     *
++     * ⚠️ **只在提醒期间开，结束必须关**（`release()` 里配平），
++     * 否则会一直吃电 —— 这是最容易被忽略的耗电大户。
++     */
++    private fun setKeepScreenOn(on: Boolean) {
++        val act = activity ?: return
++        act.runOnUiThread {
++            try {
++                if (on) {
++                    act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++                } else {
++                    act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
++                }
++            } catch (e: Exception) {
++                // 拿不到窗口就算了，最多是提醒期间屏幕可能自己黑掉
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/MainActivity.kt b/android/app/src/main/kotlin/com/eyeeye/eye/MainActivity.kt
+index 36e7c83..ea74e97 100644
+--- a/android/app/src/main/kotlin/com/eyeeye/eye/MainActivity.kt
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/MainActivity.kt
+@@ -1,5 +1,38 @@
+ package com.eyeeye.eye
+ 
+ import io.flutter.embedding.android.FlutterActivity
++import io.flutter.embedding.engine.FlutterEngine
+ 
+-class MainActivity : FlutterActivity()
++/**
++ * eye眼 · Android 端入口
++ *
++ * 跟 Windows 侧 `windows/runner/` 的角色一样：**只做接线，不放业务逻辑**。
++ * 计时的全部规则仍然在 Dart 侧的 `TimerController` 里，这边负责：
++ *
++ * | 桥 | 通道 | 干什么 | 对应的 Windows 实现 |
++ * |---|---|---|---|
++ * | [ScreenStateBridge] | `eye/screen_state` | 屏幕亮灭广播 | `flutter_window.cpp` 的电源通知 |
++ * | [NotificationBridge] | `eye/notifications` | 系统通知 / 全屏 Intent | `local_notifier` |
++ * | [AndroidBridge] | `eye/android` | 权限查询、系统设置跳转、屏幕常亮 | `window_manager` + `tray_manager` |
++ *
++ * 三个桥都是 `object` 单例：屏幕旋转、Activity 重建时 `configureFlutterEngine`
++ * 会再调一次，桥内部自己处理「换掉旧 channel、复用旧接收器」。
++ */
++class MainActivity : FlutterActivity() {
++
++    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
++        super.configureFlutterEngine(flutterEngine)
++
++        val messenger = flutterEngine.dartExecutor.binaryMessenger
++
++        // 亮灭屏广播挂的是 applicationContext —— 只要进程活着就一直有效，
++        // 详见 ScreenStateBridge 的类注释
++        ScreenStateBridge.attach(messenger, applicationContext)
++
++        // 通知也用 applicationContext：App 在后台时发通知的正是它
++        NotificationBridge.attach(messenger, applicationContext)
++
++        // 权限与系统跳转需要 Activity（requestPermissions、window flags）
++        AndroidBridge.attach(messenger, this)
++    }
++}
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt b/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
+new file mode 100644
+index 0000000..8f26eea
+--- /dev/null
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
+@@ -0,0 +1,243 @@
++package com.eyeeye.eye
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++import io.flutter.plugin.common.BinaryMessenger
++import io.flutter.plugin.common.MethodChannel
++
++/**
++ * eye眼 · 系统通知桥（Android）
++ *
++ * 对应 Windows 侧的 `local_notifier` —— 轻度提醒走这里，
++ * 表现为通知栏的横幅（heads-up），**不抢焦点、不遮挡用户正在做的事**。
++ *
++ * ## 为什么不用 `flutter_local_notifications`
++ *
++ * 那个包能干的活这个类都干了，而且更好控制：本应用的第二阶段还要做
++ * **前台服务常驻通知**（显示剩余时间），那时无论如何都得写原生 Service，
++ * 索性把通知也放在原生层，Dart 侧只留一个 [NotificationService] 门面。
++ * 少一个依赖就少一份镜像下载、版本冲突和 tree-shaking 的风险。
++ *
++ * ## 两个渠道，而不是一个（重要）
++ *
++ * Android 8.0 起，**通知的声音 / 震动属于「渠道」的属性，渠道一旦创建
++ * 就不能再改**（用户手动改的除外）。而需求 Q7 要的是「声音、震动做成
++ * 设置项、默认纯视觉」——如果只有一个渠道，用户在 App 里开关声音就会失效。
++ *
++ * 所以这里预建两条渠道，切换时换 ID 即可：
++ *
++ * | 渠道 ID | 横幅 | 声音 | 震动 | 用途 |
++ * |---|---|---|---|---|
++ * | `eye_reminder_silent` | ✅ | ❌ | ❌ | **默认**，纯视觉提醒 |
++ * | `eye_reminder_alert` | ✅ | ✅ | ✅ | 用户显式打开声音 / 震动后 |
++ *
++ * 两条都是 `IMPORTANCE_HIGH`，保证能弹出横幅（`IMPORTANCE_DEFAULT` 只在
++ * 通知栏静默堆着，起不到提醒作用）。
++ *
++ * ## 全屏 Intent —— App 在后台时唯一的「强行拉起」手段
++ *
++ * 用户正在刷别的软件时，Android **禁止**后台应用直接 `startActivity`
++ * （Android 10 起的后台启动限制）。官方留的正门只有一条：
++ * 高优先级通知 + `setFullScreenIntent()`。系统会在合适的时机
++ * 把 `MainActivity` 拉到前台 —— 中 / 重度提醒的强制力全靠它。
++ *
++ * ⚠️ Android 14（API 34）起，普通应用默认**不被授予**
++ * `USE_FULL_SCREEN_INTENT`，需要用户去系统设置里单独放行。没放行时
++ * 系统会静默降级成普通横幅（不报错），所以 [AndroidBridge] 里提供了
++ * 状态查询，由设置页去引导用户。
++ */
++object NotificationBridge {
++
++    /** 与 `lib/services/notification_service.dart` 里的常量必须一致 */
++    private const val CHANNEL_NAME = "eye/notifications"
++
++    /** 纯视觉渠道（默认） */
++    const val CHANNEL_SILENT = "eye_reminder_silent"
++
++    /** 带声音 + 震动的渠道 */
++    const val CHANNEL_ALERT = "eye_reminder_alert"
++
++    /** 提醒通知的固定 ID —— 每轮提醒复用同一条，不堆满通知栏 */
++    private const val REMINDER_NOTIFICATION_ID = 6649189
++
++    private var channel: MethodChannel? = null
++
++    /** 渠道是否已经建过（幂等标记，省掉每次发通知都跑一遍创建流程） */
++    @Volatile
++    private var channelsReady = false
++
++    fun attach(messenger: BinaryMessenger, context: Context) {
++        val ctx = context.applicationContext
++
++        channel?.setMethodCallHandler(null)
++        channel = MethodChannel(messenger, CHANNEL_NAME).also { ch ->
++            ch.setMethodCallHandler { call, result ->
++                when (call.method) {
++                    "init" -> {
++                        ensureChannels(ctx)
++                        result.success(true)
++                    }
++
++                    "show" -> {
++                        val ok = post(
++                            context = ctx,
++                            title = call.argument<String>("title") ?: "eye眼",
++                            body = call.argument<String>("body"),
++                            silent = call.argument<Boolean>("silent") ?: true,
++                            fullScreen = call.argument<Boolean>("fullScreen") ?: false,
++                        )
++                        result.success(ok)
++                    }
++
++                    else -> result.notImplemented()
++                }
++            }
++        }
++    }
++
++    /** 通知总开关是否开着（用户可能在系统设置里把 eye眼的通知关了） */
++    fun areNotificationsEnabled(context: Context): Boolean {
++        // NotificationManager.areNotificationsEnabled 是 API 24 引入的，
++        // 本应用的 minSdk 已高于它，不用再判版本
++        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
++            as? NotificationManager ?: return false
++        return nm.areNotificationsEnabled()
++    }
++
++    /**
++     * 建立两条提醒渠道。幂等 —— 重复调用只会刷新名称与描述，
++     * **不会覆盖用户已经调过的声音 / 震动设置**（Android 本来也不允许）。
++     */
++    private fun ensureChannels(context: Context) {
++        if (channelsReady) return
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
++            // Android 8.0 以下没有渠道概念，声音由通知自己的 defaults 决定，
++            // 这里什么都不用做
++            channelsReady = true
++            return
++        }
++
++        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
++            as? NotificationManager ?: return
++
++        try {
++            val silent = NotificationChannel(
++                CHANNEL_SILENT,
++                "护眼提醒 · 静音",
++                NotificationManager.IMPORTANCE_HIGH,
++            ).apply {
++                description = "到点提醒休息，只弹横幅，不发出声音"
++                setSound(null, null)
++                enableVibration(false)
++                enableLights(false)
++                setShowBadge(true)
++            }
++
++            val alert = NotificationChannel(
++                CHANNEL_ALERT,
++                "护眼提醒 · 声音",
++                NotificationManager.IMPORTANCE_HIGH,
++            ).apply {
++                description = "到点提醒休息，会发出声音并震动"
++                enableVibration(true)
++                setShowBadge(true)
++            }
++
++            nm.createNotificationChannels(listOf(silent, alert))
++            channelsReady = true
++        } catch (e: Exception) {
++            // 建不出渠道也不能让提醒彻底消失 —— 直接发通知试试，
++            // 系统会把它扔进默认渠道
++        }
++    }
++
++    /**
++     * 真正把通知送到系统。
++     *
++     * @param silent     true = 走静音渠道（默认设置）
++     * @param fullScreen true = 附带全屏 Intent，App 在后台时把提醒界面拉起来
++     * @return 系统是否收下了。`false` 时 Dart 侧会退回应用内横幅兜底。
++     */
++    private fun post(
++        context: Context,
++        title: String,
++        body: String?,
++        silent: Boolean,
++        fullScreen: Boolean,
++    ): Boolean {
++        if (!areNotificationsEnabled(context)) return false
++        ensureChannels(context)
++
++        try {
++            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
++                as? NotificationManager ?: return false
++
++            // 点通知 → 打开 eye眼。带上 NEW_TASK 是因为这里发 Intent 的
++            // 上下文可能是 application，不在任何任务栈里
++            val tapIntent = Intent(context, MainActivity::class.java).apply {
++                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
++                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
++                        Intent.FLAG_ACTIVITY_SINGLE_TOP
++            }
++            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++            val contentIntent = PendingIntent.getActivity(context, 1001, tapIntent, piFlags)
++
++            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                Notification.Builder(context, if (silent) CHANNEL_SILENT else CHANNEL_ALERT)
++            } else {
++                @Suppress("DEPRECATION")
++                Notification.Builder(context)
++            }
++
++            builder
++                .setSmallIcon(R.drawable.ic_eye_notification)
++                .setContentTitle(title)
++                .setAutoCancel(true)
++                .setContentIntent(contentIntent)
++                .setWhen(System.currentTimeMillis())
++
++            if (!body.isNullOrEmpty()) {
++                builder.setContentText(body)
++                builder.setStyle(Notification.BigTextStyle().bigText(body))
++            }
++
++            @Suppress("DEPRECATION")
++            builder.setPriority(Notification.PRIORITY_HIGH)
++
++            if (silent) {
++                // Android 8.0 以下没有渠道这一层，声音 / 震动只能靠 defaults 压：
++                // 0 = 不要默认声音、不要默认震动、不要默认闪灯。
++                //
++                // ⚠️ 这里**不能**写 `builder.setSilent(true)` —— 那是 androidx 的
++                // `NotificationCompat.Builder` 才有的方法，原生 `Notification.Builder`
++                // 根本没有它（写上去就是 Unresolved reference，编译直接挂）。
++                // 8.0 及以上由渠道 CHANNEL_SILENT 负责静音。
++                @Suppress("DEPRECATION")
++                builder.setDefaults(0)
++            }
++
++            if (fullScreen) {
++                // 见类注释：这是 App 在后台时唯一能被系统允许的强拉手段。
++                // 用 ALARM 分类是为了提高被系统优先拉起的概率 ——
++                // 这个应用干的事本质上就是闹钟。
++                @Suppress("DEPRECATION")
++                builder.setCategory(Notification.CATEGORY_ALARM)
++                val fullIntent = PendingIntent.getActivity(context, 1002, tapIntent, piFlags)
++                builder.setFullScreenIntent(fullIntent, true)
++            } else {
++                @Suppress("DEPRECATION")
++                builder.setCategory(Notification.CATEGORY_REMINDER)
++            }
++
++            nm.notify(REMINDER_NOTIFICATION_ID, builder.build())
++            return true
++        } catch (e: Exception) {
++            return false
++        }
++    }
++}
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/ScreenStateBridge.kt b/android/app/src/main/kotlin/com/eyeeye/eye/ScreenStateBridge.kt
+new file mode 100644
+index 0000000..4d46f8f
+--- /dev/null
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/ScreenStateBridge.kt
+@@ -0,0 +1,139 @@
++package com.eyeeye.eye
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.content.IntentFilter
++import android.os.Build
++import android.os.PowerManager
++import io.flutter.plugin.common.BinaryMessenger
++import io.flutter.plugin.common.MethodChannel
++
++/**
++ * eye眼 · 屏幕亮灭广播桥（Android）
++ *
++ * 这是「阶段 4 · 息屏检测」在 Android 上的信号源，职责和 Windows 侧的
++ * `GUID_CONSOLE_DISPLAY_STATE` 电源通知完全对应：
++ *
++ * | 平台 | 信号源 | 通道名 |
++ * |---|---|---|
++ * | Windows | `RegisterPowerSettingNotification`（C++ 原生） | `eye/screen_state` |
++ * | Android | `ACTION_SCREEN_ON` / `ACTION_SCREEN_OFF` 动态广播 | `eye/screen_state` |
++ *
++ * **通道名和消息格式两边一模一样**，所以 Dart 侧的 `ScreenStateService`
++ * 不用关心自己跑在哪个平台上 —— 一份代码，两个信号源。
++ *
++ * ## 三个容易踩的坑
++ *
++ * ① **广播接收器注册在 `applicationContext` 上，而且永不注销。**
++ *    注册在 Activity 上的话，用户切到别的 App（Activity 走 onStop）还好，
++ *    但一旦系统因内存压力销毁了后台 Activity，接收器就没了 ——
++ *    计时会悄悄退化成「电脑开了多久」。挂在 application context 上，
++ *    只要进程活着就一直能收到，正好对上「进程就是计时器本身」这个模型。
++ *
++ * ② **Android 14（API 34）起 `registerReceiver` 必须显式声明导出行为。**
++ *    这里选 `RECEIVER_EXPORTED` 而不是 `NOT_EXPORTED`：
++ *    `ACTION_SCREEN_ON/OFF` 属于 **protected broadcast**（只有系统 uid 能发，
++ *    写进 `<protected-broadcast>` 清单的那种），第三方应用伪造不出来，
++ *    所以「导出」不带任何安全风险；反过来 `NOT_EXPORTED` 会因为
++ *    「发送方 uid ≠ 应用 uid」把系统发来的广播一起挡掉，直接收不到。
++ *
++ * ③ **`getScreenState` 不能用粘性广播读，要问 PowerManager。**
++ *    `ACTION_SCREEN_ON/OFF` 不是粘性广播，注册后拿不到「最后一条」。
++ *    `PowerManager.isInteractive()` 才是当前屏幕状态的权威答案
++ *    （它统计的是「屏幕是否处于可交互状态」，锁屏也算亮着 —— 和需求
++ *    D4「只看屏幕亮灭，不做无操作检测」一致）。
++ *
++ * ## 拿不到的场景（跟 Windows 一样，别折腾）
++ *
++ * - 屏幕正在「变暗」还没真灭 → `isInteractive` 仍为 true，照常计时
++ * - 息屏期间 App 被系统杀掉 → 进程都没了，计时本来就该重新开始
++ */
++object ScreenStateBridge {
++
++    /** 与 `lib/services/screen_state_service.dart` 里的常量必须一致 */
++    private const val CHANNEL_NAME = "eye/screen_state"
++
++    private var channel: MethodChannel? = null
++    private var receiver: BroadcastReceiver? = null
++
++    /**
++     * 挂上通道与广播接收器。
++     *
++     * 可以在每次 `configureFlutterEngine` 时重复调用：旧 channel 会被摘掉
++     * 换新的（Activity 重建后 `BinaryMessenger` 就变了），接收器则只注册一次。
++     */
++    fun attach(messenger: BinaryMessenger, context: Context) {
++        val ctx = context.applicationContext
++
++        channel?.setMethodCallHandler(null)
++        channel = MethodChannel(messenger, CHANNEL_NAME).also { ch ->
++            ch.setMethodCallHandler { call, result ->
++                when (call.method) {
++                    // Dart 侧启动时问一次「现在亮着还是灭着」，
++                    // 补上「挂监听之前屏幕已经灭掉」那一小段
++                    "getScreenState" ->
++                        result.success(if (isScreenOn(ctx)) "on" else "off")
++
++                    else -> result.notImplemented()
++                }
++            }
++        }
++
++        registerScreenReceiver(ctx)
++    }
++
++    /** 当前屏幕是否处于可交互状态 */
++    private fun isScreenOn(context: Context): Boolean {
++        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
++            ?: return true // 拿不到电源服务时保守地当作亮着，宁可多算也不要静默失效
++        return pm.isInteractive
++    }
++
++    private fun registerScreenReceiver(context: Context) {
++        if (receiver != null) return
++
++        val listener = object : BroadcastReceiver() {
++            override fun onReceive(c: Context?, intent: Intent?) {
++                when (intent?.action) {
++                    Intent.ACTION_SCREEN_ON -> push("on")
++                    Intent.ACTION_SCREEN_OFF -> push("off")
++                }
++            }
++        }
++
++        val filter = IntentFilter().apply {
++            addAction(Intent.ACTION_SCREEN_ON)
++            addAction(Intent.ACTION_SCREEN_OFF)
++        }
++
++        try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++                // 见类注释 ②：系统 protected broadcast 必须走 EXPORTED
++                context.registerReceiver(listener, filter, Context.RECEIVER_EXPORTED)
++            } else {
++                @Suppress("UnspecifiedRegisterReceiverFlag")
++                context.registerReceiver(listener, filter)
++            }
++            receiver = listener
++        } catch (e: Exception) {
++            // 注册失败 = 息屏检测不可用。不抛给上层：
++            // Dart 侧的「墙钟跳变 + 熄屏看门狗」两条兜底会接手，
++            // 行为退化成 Windows 上「没接电源通知」时的样子。
++        }
++    }
++
++    /**
++     * 把状态推给 Dart 侧。
++     *
++     * 方法名（`screenStateChanged`）与参数（`"on"` / `"off"`）都是
++     * 和 `screen_state_service.dart` 约好的，改一处必须改另一处。
++     */
++    private fun push(state: String) {
++        try {
++            channel?.invokeMethod("screenStateChanged", state)
++        } catch (e: Exception) {
++            // 引擎可能已经不在了（进程正在退出），日志交给 Dart 侧自己打
++        }
++    }
++}
+diff --git a/android/app/src/main/res/drawable/ic_eye_notification.xml b/android/app/src/main/res/drawable/ic_eye_notification.xml
+new file mode 100644
+index 0000000..b0a0b89
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_eye_notification.xml
+@@ -0,0 +1,20 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    eye眼 · 通知栏小图标
++
++    ⚠️ 通知的 smallIcon **必须是纯白剪影**（用彩色会渲染成一坨白方块，
++    因为从 Android 5.0 起系统会把它整个染成单色）。所以这里不能用
++    @mipmap/ic_launcher，得单独画一个形状清楚的小图标。
++
++    图案取自 Material 的 visibility（一只眼睛），和主界面顶部、
++    启动页 Hero 区用的 Icons.visibility_outlined 是同一个意象。
++-->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z" />
++</vector>
+diff --git a/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+new file mode 100644
+index 0000000..9d7f1cb
+--- /dev/null
++++ b/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -0,0 +1,22 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    eye眼 · 自适应图标（Android 8.0 / API 26 起）
++
++    没有这个文件的话，Android 8+ 会把传统图标（mipmap-*/ic_launcher.png）
++    缩小塞进一个白底圆圈里 —— 图标看着又小又脏，周围一圈白边。
++
++    有了它，系统会：
++      · 按各家启动器的形状（圆形、方形、水滴……）自己裁切背景
++      · 让前景做一点点视差移动（滑动桌面时图标有立体感）
++      · 允许用户套用系统的「主题图标」配色
++
++    所以前景（ic_launcher_foreground.png）必须画在中间约 61% 的安全区里，
++    画满了会被裁掉 —— 生成脚本里前景宽度只占 50%，就是为了这个。
++
++    ⚠️ 想改图标样式的，改 D:\dev\make_android_icons.py 再跑一遍，
++    别直接改 PNG（那 10 个文件是脚本生成的产物）。
++-->
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++    <background android:drawable="@color/ic_launcher_background" />
++    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
++</adaptive-icon>
+diff --git a/android/app/src/main/res/mipmap-hdpi/ic_launcher.png b/android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+index db77bb4b7b0906d62b1847e87f15cdcacf6a4f29..64969888c3f605c4b4874c100a54d26275b0dc14 100644
+GIT binary patch
+literal 3752
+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
+S2n4+V0000<MNUMnLSTYjp-t@o
+
+literal 544
+zcmeAS@N?(olHy`uVBq!ia0vp^9w5xY3?!3`olAj~WQl7;NpOBzNqJ&XDuZK6ep0G}
+zXKrG8YEWuoN@d~6R2!h8bpbvhu0Wd6uZuB!w&u2PAxD2eNXD>P5D~Wn-+_Wa#27Xc
+zC?Zj|6r#X(-D3u$NCt}(Ms06KgJ4FxJVv{GM)!I~&n8Bnc94O7-Hd)cjDZswgC;Qs
+zO=b+9!WcT8F?0rF7!Uys2bs@gozCP?z~o%U<k`UN+s5qQ#T?KrmN7v*f2L%`GO4-^
+z(#_kX+jhyc?*UrsvLED<w+p3gfi4y<3GxeO5CDRJfCLa|I1d8%B?X@R0!qL1ba4!c
+zIQ;g^b-pGC0f)elH+vJ_clF3>|N3vA*22N<t#oc3|FNCx%`Ll}Jbl*Q`}yg~1ZO@=
+zF!6p)NTYsh!6(JdtLiRuwi@`&XeqAXe9fY|=kfFy_3t|md##(iHE+K4ydxH3>aGQG
+zlg@K`O_XuxvZ&Ks^m&R!`&1=spLvfx7oGDKDwpwW`#i<K@6w~yiZZH!59hqLTYF-H
+zp0%uz(2~z(X$>qdw@AL`7MR}m`rwr|mZgU`8P7SB<Kba6`>kL78fFf!WnuYWm$5Z0
+zNXhDbCv&49sM544K|?c)WrFfiZ<W8RzO1)p=v7f>vCi9h0O)B3Pgg&ebxsLQ05GG~
+AQ2+n{
+
+diff --git a/android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png b/android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..89531522b610d2b70e9c000f70f391b5cd2ff597
+GIT binary patch
+literal 2923
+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
+T{+V#{L<5$lwkDNE9<l!eDHwQq
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/res/mipmap-mdpi/ic_launcher.png b/android/app/src/main/res/mipmap-mdpi/ic_launcher.png
+index 17987b79bb8a35cc66c3c1fd44f5a5526c1b78be..1a3ccfc63970af450e75c65da87f09c75ce3c02e 100644
+GIT binary patch
+literal 2494
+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
+IM6N<$f(Dx8KmY&$
+
+literal 442
+zcmeAS@N?(olHy`uVBq!ia0vp^1|ZDA3?vioaBc-sk|nMYCBgY=CFO}lsSJ)O`AMk?
+zp1FzXsX?iUDV2pMQ*D5Xx&nMcT!A!W`0S9QKQy;}1Cl^CgaH=;G9cpY;r$Q>i*pfB
+zP2drbID<_#qf;rPZx^FqH)F_D#*k@@q0<?|W-^A&VhjhO+044$%!YxiPI;`p4Q#=k
+za-F;6dk-j1J*_nBlG2>3KywUtLX8Ua?`H+NMzkczFPK3<KtaL4z@UHr{Pp|KpFjT|
+z1oAia3j-A_^>lFz@i_kW%1NOn0|D2I9n9wzH8m|-tHjsw|9>@K=iMBhxvkv6m8Y-l
+zyt<ns@%x_-ezPmiS-=02Ut8`WUGa5ad?jb?UB<rkVmAJ)*Xy}nR&U>Q?X=U+MF$@3
+zt`~i=@j|6y)RWMK--}M|=T`o&^Ni>IoWKHEbBXz7?A@mgWoL>!*SXo`SZH-*HSdS+
+yn*9;$7;m`l>wYBC5bq;=U}IMqLzqbYCidGC!)_gkIk_C@U<OZDKbLh*2~7avPrJzg
+
+diff --git a/android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png b/android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b018bf8231b4b4b4cda1d9be0ef9add685fc4794
+GIT binary patch
+literal 1987
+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
+I<{X&xU*v|meE<Le
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png b/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+index 09d4391482be68e9e4a07fab769b5de337d16eb1..a0ce91a2266b455790b2435c6ee10d8446ad3a35 100644
+GIT binary patch
+literal 5234
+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
+
+literal 721
+zcmeAS@N?(olHy`uVBq!ia0vp^2_VeD3?#3*wSy!iOI#yLg7ec#$`gxH85~pclTsBt
+za}(23gHjVyDhp4h+5i=O3-AeX1=1l$e`s#|#^}+&7(N@w0CIr{$Oe+Uk^K-ZP~83C
+zcc@hG6rikF&NPT(23>y!y&wkt5C($~2D>~)O*cj@FGjOCM)M>_ixfudOh)?xMu#Fs
+z#}Y=@YDTwOM)x{K_j*Q;dPdJ?Mz0n|pLRx{4n|)f>SXlmV)XB04CrSJn#dS5nK2lM
+zrZ9#~WelCp7&e13Y$jvaEXHskn$2V!!DN-nWS__6T*l;H&Fopn?A6HZ-6WRLFP=R`
+zqG+CE#d4|IbyAI+rJJ`&x9*T`+a=p|0O(+s{UBcyZdkhj=yS1>AirP+0R;mf2uMgM
+zC}@~JfByORAh4SyRgi&!(cja>F(l*O+nd+@4m$|6K6KDn_&uvCpV23&>G9HJp{xgg
+z<JnHTOuK%sGbNji)8cv6*ZNtnbwxJZ-?eY1e-ZPG#r<}_kct2Ie>oq1^2_p9@|WEo
+z*X_Uko@K)qYYv~<poG`LOv(2(Hhkk{Dz;b6_#4<(=XBwh@>>43eQGMdbiGbo>E~Q&
+zr<n4_y=h^-h|%}kO&jwCioQ5EzF6K8^VdP)H>YBH{QP^@Sti!`2)uG{irBBq@y*$B
+zi#&(U-*=fp74j)RyIw49+0MRPMRU)+a2r*PJ$L5roHt2$UjExCTZSbq%V!HeS7J$N
+zdG@vOZB4v_lF7Plrx+hxo7(fCV&}f<lyK#S=nvDw%*y%vwN3psIS+1s7G}QfbZGd|
+zV;VoMy*YI2-%hU{-w$hl9!*Y_m~60h&vVVs6)lfgu09v4QWIt25UBGxaN`?mVmn*e
+U?z!!Jz`$qlboFyt=akR{0C)T?>Hq)$
+
+diff --git a/android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png b/android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3c84e97a7b0aa1346797389999e220fa1cd5d88
+GIT binary patch
+literal 4411
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png b/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+index d5f1c8d34e7a88e3f88bea192c3a370d44689c3c..73fd260509677bc2960c24c702e4f7fe67bbd75d 100644
+GIT binary patch
+literal 9005
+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
+
+literal 1031
+zcmeAS@N?(olHy`uVBq!ia0vp^6F``Q8Ax83A=Cw=BuiW)N`mv#O3D+9QW+dm@{>{(
+zJaZG%Q-e|yQz{EjrrIztFa`(sgt!6~Yi|1%a`XoT0ojZ}lNrNjb9xj&#3c(B0U1_%
+zz5^97Xt*<I`!eYGGw1~|=m#_ChcFm~F&M`%SZ6TU=QA3HGn&RTnk6urCox*3Gg@ad
+z+GI1@<S^O-Q7)rh9;1CBqhm3nV+o^EDWh`*qe~T|Yc-==4WnBvqgx%LdmW=k1EWVH
+zqbCqGF?u#LdbTinH8Xm(F#5DJ`gAb*0#PTUUpJ#)52HU2^)d$ZF$VTC22NlMoX8kB
+zi7{v*V-S#>%oq$rQy4?0GKNfJ44uvxI)gC`h-NZ|&0-7(qS@?b!5r36oQ}zyZrNO3
+zMO=Or+<~>+A&uN&E!^Sl+>xE!QC-|oJv`ApDhqC^EWD|@=#J`=d#Xzxs4ah}w&Jnc
+z$|q_opQ^2TrnVZ0o~wh<3t%W&f<tNc(Fvx&VC63f@(X4V5O7Fnm=6N`&!0cPZsO%v
+z3=B;Ao-U3d6}R4ANDmGU6lr~^!Nn0K;_9?HfJbVIkW)*G%Yg&F)*BmaZ)6Dl_&?vn
+za8gV0`@6<5-|YBa|J|21FVarliS1gU$698&iU*DCL=pdt&mR>lvYGe#$xqda2bR_R
+zvPYgMcHgjZ5nSA^lJr%;<&0do;O^tDDh~=pIxA#coaCY>&N%M2<a5l9V~;L&ZJD?F
+zD6?3<TgqciA=l+!=Lp=a%2;%{dX@{HT-OP1|K<}HAM1TO7OY<MaYyH#Pk)4WR?Ts}
+zSNX4tLr#6-^m$z!Pd18IzSivQkh7k6T`o7OKThT4#m*F4b=OPt(kAX%9+=X!JT9f}
+zc|=Oray6sl!J;#tXm&@~>^tq^U%3DB@ynvKo}b?yu-bFc-u0JHzced$sg7S3zqI(2
+z#Km{dPr7I=pQ5>FuK#)QwK?Y`E`B?nP+}U)I#c1+FM*1kNvWG|a(TpksZQ3B@sD~b
+z<q`EIyVgP^b`|@{uDX5oB6GTR%^Or)?eBf<KkJg@eR6BbGYJ*-U;nQCudos6R9mG`
+zc=6fn-^`2s)0Hm%cpbX>pQ2)*V*TdwjFOtHvV|;OsiDqHi=6%)o4b!)x$)%9pGTsE
+z-JL={-Ffv+T87W(Xpooq<`r*VzWQcgBN$$`u}f>-ZQI1BB8ykN*=e4rIsJx9>z}*o
+zo~|9<SN`RwE}r7KC~Q%?|CMD5O&m%cKw{Bn6{qJbmFIooO_;g=+H+v4V(@hJb6Mw<
+G&;$S>I;xof
+
+diff --git a/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png b/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..38b071aec66f7e1df96949c9204063fc1317d1bc
+GIT binary patch
+literal 7057
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png b/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+index 4d6372eebdb28e45604e46eeda8dd24651419bc0..a7d11dd388bb19bb6df7f745e09891eda5a5f123 100644
+GIT binary patch
+literal 12657
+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
+
+literal 1443
+zcmb`G{WsKk6vsdJTdFg%tJav9_E4vzrOaqkWF|A724Nly!y+?N9`Y<EGuRA6NX2Md
+zPqmGQbJPjRLrI#9?bL25ZHra>V6wZ}5(X(D_N(?!*n3`|_r0Hc?=PQw&*vnU?QTFY
+zB_M<hJUv`}aj#i9>sH|!j$PP;I}?dppoE_gA(4uc!jV&0!l7_;&p2^pxNo>PEcNJv
+za5_RT$o2Mf!<+r?&EbHH6nMoTsDOa;mN(wv8RNsHpG)`^ymG-S5By8<s&Q-yp4r*9
+z(t|8L&`vhm$wAg!MByQdFQW1h)eqSS&@P++v^xmx2}OHF$WDZ4QHUN37S3Sd0#=@|
+zD*$YR!8QbJ55gWH>=l9iVXzN_eG%Xg2@Xeq76tTZ*dGh~<G>Lo9vl;Zfs+W#BydUw
+zCkZ$o1LqWQO$FC9aKlLl*7x9^0q%0}$OMlp@Kk_jHXOjofdePND+j!A{q!8~Jn+s3
+z?~~w@4?egS02}8NuulUA=L~QQfm;MzCGd)XhiftT;+zFO&JVyp2mBww?;QByS_1w!
+zrQlx%{^cMj0|Bo1FjwY@Q8?Hx0cIPF*@-ZRFpPc#bBw{5@tD(5%sClzIfl8WU~V#u
+zm5Q;_F!wa$BSpqhN>W@2De?TKWR*!ujY;Yylk_X5#~V!L*Gw~;$%<BT_6>4Q8~Mad
+z@`-kG?yb$a9cHIApZDVZ^U6Xkp<*4rU82O7%}0jjHlK{id@?-wpN*fCHXyXh(bLt*
+zPc}H-x0e4E&nQ>y%B-(EL=9}RyC%MyX=upHuFhAk&MLbsF0LP-q`XnH78@fT+pKPW
+zu72MW`|?8h<N~B$l%}NU6KvLZj~&>t^tz$iC}ZwLp4tB;Q49K!QCF3@!iB1qOI=?w
+z7In!}F~ij(18UYUjnbmC!qKhPo%24?8U1x{7o(+?^Zu0Hx81|FuS?bJ0jgBhEMzf<
+zCgUq7r2OCB(`XkKcN-TL>u5y#dD6D!)5W?`O5)V^>jb)P)GBdy%t$uUMpf$SNV31$
+zb||OojAbvMP?T@$h_ZiFLFVHDmbyMhJF|-_)HX3%m=CDI+ID$0^C>kzxprBW)hw(v
+zr!Gmda);ICoQyhV_oP5+C%?jcG8v+D@9f?Dk*!BxY}dazmrT@64UrP3hlslANK)bq
+z$67n83eh}OeW&SV@HG95P|bjfqJ7gw$e+`Hxo!4cx`jdK1bJ>YDSpGKLPZ^1cv$ek
+zIB?0S<#tX?SJCLWdMd{-ME?$hc7A$zBOdIJ)4!KcAwb=VMov)nK;9z>x~rfT1>dS+
+zZ6#`2v@`jgbqq)P22H)Tx2CpmM^o1$B+xT6`(v%5xJ(?j#>Q$+rx_R|7TzDZe{J6q
+zG1*EcU%tE?!kO%^M;3aM6JN*LAKUVb^xz8-Pxo#jR5(-KBeLJvA@-gxNHx0M-ZJLl
+z;#JwQoh~9V?`UVo#}{6ka@II>++D@%KqGpMdlQ}?9E*wFcf5(#XQnP$Dk5~%iX^>f
+z<NEXJGYh+`9LE^Z1#g~OZ)yl?O>%$y;?M0BLp{O3a(-4A?ewryHrrD%cx#Q^%KY1H
+zNre$ve+vceSLZcNY4U(RBX&)oZn*Py()h)XkE?PL$!bNb{N5FVI2Y%LKEm%yvpyTP
+z(1P?z<YzdcoCZ;A^sD<`wcO1=DLw>~7YxD~Rf<<Lt&2H?f`^~9TW?0O(WnyXeZvF-
+hHxv6WEXUT@T$j&O|7sZ6iSVC<kf$5l^{TT-@h=>(a@_y`
+
+diff --git a/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png b/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b34f9dd5e7e4c46a0c8ac6af51accc892061743
+GIT binary patch
+literal 9728
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/android/app/src/main/res/values/colors.xml b/android/app/src/main/res/values/colors.xml
+new file mode 100644
+index 0000000..422bb18
+--- /dev/null
++++ b/android/app/src/main/res/values/colors.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++    eye眼 · 颜色资源
++
++    ic_launcher_background 是自适应图标的底 —— 那个圆的颜色。
++    取值 #1D69B4，跟 lib/theme/app_colors.dart 里的 primary / scrim
++    是同一个蓝，所以「桌面图标 → 通知 → 全屏提醒」视觉上是一套东西。
++
++    ⚠️ 改这里要顺手看一眼 app_colors.dart，两边别跑偏。
++-->
++<resources>
++    <color name="ic_launcher_background">#1D69B4</color>
++</resources>
+diff --git a/android/build.gradle.kts b/android/build.gradle.kts
+index a0bbbf3..7531393 100644
+--- a/android/build.gradle.kts
++++ b/android/build.gradle.kts
+@@ -10,8 +10,45 @@
+ //  而 Flutter 的 Gradle 插件会把「Flutter 引擎构件」仓库加到项目级，
+ //  所以项目级仓库列表是实际生效的那一份 → 镜像必须写在这一层。
+ //  （全局 init.d 脚本里的镜像对插件解析仍然有效，保留不动。）
++//
++//  ⚠️⚠️ 2026-09-20 补的第二层：**buildscript 仓库**
++//
++//  Flutter 的「插件」（`shared_preferences_android` 这一类）**每个都自带
++//  一份 buildscript 块**，里面写死了它自己要的 AGP / Kotlin 插件版本：
++//
++//      buildscript {
++//          repositories { google(); mavenCentral() }
++//          dependencies { classpath("com.android.tools.build:gradle:8.13.1") }
++//      }
++//
++//  这份 repositories 是插件**自己**声明的，跟下面那份 allprojects 里的
++//  毫无关系 —— 于是它照样直奔 dl.google.com，然后整个构建在配置阶段就挂了：
++//
++//      > Could not resolve com.android.tools.build:gradle:8.13.1.
++//          > Could not GET 'https://dl.google.com/dl/android/maven2/...'
++//
++//  解药就是下面 `allprojects { buildscript { ... } }` 那一段：
++//  root 项目在配置阶段先替所有子项目（含 Flutter 插件）往 **buildscript 的**
++//  仓库列表里塞一份镜像，插件自己那份 google() 只能追加在后面，永远轮不到。
++//
++//  💡 关键区别：往 `buildscript.repositories` 加仓库**不会**踩到
++//  「PREFER_SETTINGS」那个坑 —— 那个限制只管 dependencyResolutionManagement
++//  和 project.repositories，跟 buildscript 的 classpath 解析是两码事。
++//
++//  ⚠️ 阿里云 google 镜像响应偏慢（实测单文件 11~15 秒），
++//  Gradle 首次解析整条插件链要几分钟，属正常现象，别当成卡死。
+ // ============================================================
+ allprojects {
++
++    // ① 插件自身的构建脚本 classpath（AGP、Kotlin Gradle Plugin……）
++    //    这一层是 2026-09-20 补的，少了它 Android 构建根本走不到编译那一步
++    buildscript.repositories.apply {
++        maven { url = uri("https://maven.aliyun.com/repository/google") }
++        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
++        maven { url = uri("https://maven.aliyun.com/repository/public") }
++    }
++
++    // ② 应用与插件的普通依赖
+     repositories {
+         // 阿里云镜像 · Google Maven（AGP、androidx、material 等）
+         maven { url = uri("https://maven.aliyun.com/repository/google") }
+diff --git a/android/gradle.properties b/android/gradle.properties
+index e23a653..a90bbd9 100644
+--- a/android/gradle.properties
++++ b/android/gradle.properties
+@@ -13,3 +13,22 @@ android.builtInKotlin=false
+ # 所有组件已离线安装到 D:\dev\android-sdk，若报"缺失"说明配置有误，
+ # 这样能立刻给出明确错误，而不是卡在网络上。
+ android.builder.sdkDownload=false
++
++# eye眼：关闭 Kotlin 增量编译（2026-09-20 加）
++#
++# 根因 —— pub cache 和项目**不在同一个盘**：
++#   pub 包源码  C:\Users\98727\AppData\Local\Pub\Cache\hosted\...\shared_preferences_android-2.4.28\...
++#   项目源码    D:\dev\eye\android\...
++#
++# Kotlin 增量编译要把源文件路径转成相对路径存进缓存
++# （RelocatableFileToPathConverter），跨盘符时 relativeTo() 算不出来：
++#
++#   java.lang.IllegalArgumentException:
++#       this and base files have different roots
++#   → Execution failed for task ':shared_preferences_android:compileDebugKotlin'
++#   → Could not close incremental caches in ...\caches-jvm\...
++#
++# ⚠️ 注意这不是"缓存没写进去"这么轻 —— 它会让那个 task 直接判 FAILED，
++# 整个构建停在这里。关掉增量编译即可绕开，代价只是每次全量编 Kotlin
++# （本项目 Android 插件就那几个，实测多花几十秒，可以接受）。
++kotlin.incremental=false
+diff --git a/lib/app.dart b/lib/app.dart
+index d1df566..b644c8a 100644
+--- a/lib/app.dart
++++ b/lib/app.dart
+@@ -25,7 +25,7 @@ class EyeApp extends StatefulWidget {
+   State<EyeApp> createState() => _EyeAppState();
+ }
+ 
+-class _EyeAppState extends State<EyeApp> {
++class _EyeAppState extends State<EyeApp> with WidgetsBindingObserver {
+   late final TimerController _timer;
+ 
+   /// 设置页是不是已经推出来了。
+@@ -35,6 +35,10 @@ class _EyeAppState extends State<EyeApp> {
+   @override
+   void initState() {
+     super.initState();
++    // 监听前台 / 后台切换 —— Android 上「App 在后台时到点了，得先想办法
++    // 把界面弄回前台」这套流程全靠它，见 AppRuntime.waitForForeground
++    WidgetsBinding.instance.addObserver(this);
++
+     _timer = TimerController(
+       targetMinutes: widget.settings.settings.durationMinutes,
+     );
+@@ -56,6 +60,21 @@ class _EyeAppState extends State<EyeApp> {
+     AppRuntime.bindOpenSettings(_openSettings);
+   }
+ 
++  /// App 在前台还是后台。
++  ///
++  /// Android 上这件事必须知道：用户正在刷别的软件时到点了，提醒得先用
++  /// 「全屏 Intent 通知」把界面拉回来，而「拉回来没有」就是靠这里判断的。
++  /// 详见 [AppRuntime.waitForForeground]。
++  ///
++  /// `inactive` 不算前台 —— 那一刻窗口已经没焦点（下拉通知栏、来电、
++  /// 分屏切换都会这样），而且它紧接着要么回 `resumed`、要么去 `paused`。
++  /// 统一按「不是 resumed 就当后台」处理，宁可多发一次通知
++  /// （通知用固定 ID，重复发是覆盖，不会堆积），也不要漏掉一次提醒。
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    AppRuntime.foreground.value = state == AppLifecycleState.resumed;
++  }
++
+   void _onScreenStateChanged() {
+     if (ScreenStateService.instance.isOn) {
+       _timer.onScreenOn();
+@@ -86,6 +105,7 @@ class _EyeAppState extends State<EyeApp> {
+ 
+   @override
+   void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
+     ScreenStateService.instance.removeListener(_onScreenStateChanged);
+     _timer.dispose();
+     super.dispose();
+diff --git a/lib/models/app_settings.dart b/lib/models/app_settings.dart
+index 59bb6b0..1bb944a 100644
+--- a/lib/models/app_settings.dart
++++ b/lib/models/app_settings.dart
+@@ -26,6 +26,7 @@ class AppSettings {
+     this.quietHoursStart = const TimeOfDay(hour: 22, minute: 0),
+     this.quietHoursEnd = const TimeOfDay(hour: 7, minute: 0),
+     this.closeToTray = true,
++    this.alertWithSound = false,
+   });
+ 
+   /// 提醒间隔（分钟），默认 45
+@@ -69,6 +70,25 @@ class AppSettings {
+   /// 「退出 eye眼」，或者把这个开关关掉再点 ×。
+   final bool closeToTray;
+ 
++  // ── 提醒时的声音 / 震动（Q7）─────────────────────────────
++
++  /// 提醒弹出时发出声音（Android 上同时震动），**默认关闭**。
++  ///
++  /// 需求 Q7 定的默认值就是「纯视觉」—— 提醒的目的是打断，不是吓人一跳；
++  /// 在办公室、图书馆这类地方突然响一声，用户下次就不敢开着它了。
++  ///
++  /// 两个平台的落地方式不一样，但语义一致：
++  ///   - **Android**：在 `NotificationBridge` 里预建了两条通知渠道
++  ///     （`eye_reminder_silent` / `eye_reminder_alert`），按这个开关切换。
++  ///     之所以要两条渠道，是因为 Android 8.0 起**渠道的声音设定创建后就
++  ///     改不了**，只能用「换渠道」代替「改渠道」。
++  ///   - **Windows**：`local_notifier` 的 `silent` 参数，一条通知一个值，
++  ///     没有渠道这层麻烦。
++  ///
++  /// ⚠️ 重度提醒**没有任何开关可以绕过它** —— 这个开关只决定「响不响」，
++  /// 不决定「弹不弹」。
++  final bool alertWithSound;
++
+   /// 时长的合法范围
+   static const int minMinutes = 1;
+   static const int maxMinutes = 600;
+@@ -89,6 +109,7 @@ class AppSettings {
+     TimeOfDay? quietHoursStart,
+     TimeOfDay? quietHoursEnd,
+     bool? closeToTray,
++    bool? alertWithSound,
+   }) {
+     return AppSettings(
+       durationMinutes: durationMinutes ?? this.durationMinutes,
+@@ -103,6 +124,7 @@ class AppSettings {
+       quietHoursStart: quietHoursStart ?? this.quietHoursStart,
+       quietHoursEnd: quietHoursEnd ?? this.quietHoursEnd,
+       closeToTray: closeToTray ?? this.closeToTray,
++      alertWithSound: alertWithSound ?? this.alertWithSound,
+     );
+   }
+ 
+@@ -119,7 +141,8 @@ class AppSettings {
+         other.quietHoursEnabled == quietHoursEnabled &&
+         other.quietHoursStart == quietHoursStart &&
+         other.quietHoursEnd == quietHoursEnd &&
+-        other.closeToTray == closeToTray;
++        other.closeToTray == closeToTray &&
++        other.alertWithSound == alertWithSound;
+   }
+ 
+   @override
+@@ -135,5 +158,6 @@ class AppSettings {
+         quietHoursStart,
+         quietHoursEnd,
+         closeToTray,
++        alertWithSound,
+       );
+ }
+diff --git a/lib/models/reminder_strength.dart b/lib/models/reminder_strength.dart
+index 77dda3f..4952d75 100644
+--- a/lib/models/reminder_strength.dart
++++ b/lib/models/reminder_strength.dart
+@@ -4,32 +4,34 @@ import 'package:flutter/material.dart';
+ ///
+ /// | 强度 | 表现 | 是否可关闭 | 会挡住别的软件吗 |
+ /// |------|------|-----------|-----------------|
+-/// | 轻度 | Windows 系统通知（右下角吐司）| 不用关，自动收进通知中心 | **不会**，也不抢焦点 |
+-/// | 中度 | 最大化 + 置顶 + 弹窗 | 可关 | 会（底部留一条任务栏），持续 1 分钟 |
+-/// | 重度 | 全屏接管 + 弹窗 | **1 分钟内不可关**（走每日 3 次逃生额度）| 会（连任务栏一起盖），持续 1 分钟 |
++/// | 轻度 | 系统通知（Windows 右下角吐司 / Android 通知栏横幅）| 不用关，自己散去 | **不会**，也不抢焦点 |
++/// | 中度 | 抢占屏幕 + 弹窗 | 可关（「我知道了」或右上角 ×）| 会，持续 1 分钟 |
++/// | 重度 | 抢占屏幕 + 弹窗 | **1 分钟内不可关**（走每日 3 次逃生额度）| 会，持续 1 分钟 |
+ ///
+ /// 三级都持续 1 分钟。
+ ///
+-/// 「抢占屏幕」的具体方式不在这里定义 —— 它由强度固定绑定，
+-/// 见 `TakeoverMode.forStrength()`：中度走最稳的「最大化 + 置顶」，
+-/// 重度走最彻底的「全屏接管」。
++/// 「抢占屏幕」在桌面端是「最大化 + 置顶」/「真全屏」，在 Android 上是
++/// 「隐藏状态栏与导航栏的沉浸式全屏」—— 见 `WindowPresenter`。
++/// 下面的 [description] 都写成平台中立的说法，不偏向哪一边。
+ enum ReminderStrength {
+   light(
+     label: '轻度',
+     short: '系统通知',
+-    description: '发到 Windows 通知中心，右下角弹出，不打断当前操作',
++    description: '发一条系统通知，弹出横幅但不打断当前操作',
+     icon: Icons.notifications_none_rounded,
+   ),
+   medium(
+     label: '中度',
+     short: '可关弹窗',
+-    description: '盖住其他窗口（底部留一条任务栏），只能点「我知道了」或右上角 × 关闭',
++    description: '盖住其他软件（桌面端会留一条任务栏），'
++        '只能点「我知道了」或右上角 × 关闭',
+     icon: Icons.crop_free_rounded,
+   ),
+   heavy(
+     label: '重度',
+     short: '不可关弹窗',
+-    description: '全屏盖住其他窗口（连任务栏一起），1 分钟内没有关闭入口',
++    description: '铺满整块屏幕（桌面端连任务栏一起盖），'
++        '1 分钟内没有关闭入口',
+     icon: Icons.lock_outline_rounded,
+   );
+ 
+diff --git a/lib/pages/home_page.dart b/lib/pages/home_page.dart
+index a56cd0f..9d08d21 100644
+--- a/lib/pages/home_page.dart
++++ b/lib/pages/home_page.dart
+@@ -1,5 +1,10 @@
++import 'dart:io';
++
+ import 'package:flutter/material.dart';
+ 
++import '../models/reminder_strength.dart';
++import '../services/app_runtime.dart';
++import '../services/notification_service.dart';
+ import '../services/settings_controller.dart';
+ import '../services/timer_controller.dart';
+ import '../utils/duration_format.dart';
+@@ -71,7 +76,7 @@ class _HomePageState extends State<HomePage> {
+       ResetCause.screenOffTimeout =>
+         '屏幕关闭超过 ${TimerController.sleepGrace.inSeconds} 秒，'
+             '本轮计时已重新开始',
+-      ResetCause.clockJump => '检测到电脑睡眠过，本轮计时已重新开始',
++      ResetCause.clockJump => '检测到设备睡眠过，本轮计时已重新开始',
+     };
+ 
+     messenger
+@@ -107,11 +112,54 @@ class _HomePageState extends State<HomePage> {
+     }
+ 
+     final s = widget.settings.settings;
++
++    // ── Android：提醒之前，先把界面弄回前台 ──
++    //
++    // 用户正在刷别的软件时，Android **不允许**后台应用自己把界面顶上来
++    // （Android 10 起的后台启动限制，而且被拦下来是不报错的，非常难查）。
++    // 唯一被系统允许的正门是「高优先级通知 + 全屏 Intent」：
++    // 发一条带 fullScreenIntent 的通知，系统会在合适时机把 MainActivity
++    // 拉到前台来。
++    //
++    // ⚠️ 这一步**只对中 / 重度做**。轻度的定义就是「不打断」，
++    // 给一条通知横幅就够了，不该把用户从手头的事里拽出来。
++    //
++    // 桌面端完全不需要这一段：窗口一直在，`WindowPresenter.engage()`
++    // 一句「置顶 + 撑大」就解决。
++    if (Platform.isAndroid &&
++        !AppRuntime.isForeground &&
++        s.strength != ReminderStrength.light) {
++      await NotificationService.instance.show(
++        title: '该休息一下了',
++        body: '${s.strength.label}提醒 · 点一下回到 eye眼',
++        silent: !s.alertWithSound,
++        fullScreen: true,
++      );
++
++      // 等系统真把界面拉起来，再开始那 1 分钟倒计时。
++      //
++      // 不等的话，提醒会在**后台**就开始走秒 —— 用户切回来时可能只剩
++      // 十几秒，甚至已经结束了，等于白提醒一轮。拉不起来（大概率是没给
++      // 「全屏通知」权限）会在这里超时，那也没关系：照常提醒，
++      // 用户至少看到了通知横幅。
++      final back = await AppRuntime.waitForForeground();
++      eyeLog(
++        back
++            ? '全屏通知已把 eye眼 拉回前台，开始提醒'
++            : '等待回到前台超时（多半是没给「全屏通知」权限），照常提醒',
++      );
++      if (!mounted) {
++        _reminderShowing = false;
++        return;
++      }
++    }
++
+     try {
+       await showReminder(
+         context,
+         strength: s.strength,
+         seconds: TimerController.reminderSeconds,
++        soundEnabled: s.alertWithSound,
+       );
+     } catch (e, s2) {
+       // 提醒流程出错也不能把计时器永久卡在「提醒中」——
+diff --git a/lib/pages/settings_page.dart b/lib/pages/settings_page.dart
+index b9a5597..551fe0e 100644
+--- a/lib/pages/settings_page.dart
++++ b/lib/pages/settings_page.dart
+@@ -1,10 +1,12 @@
+ import 'package:flutter/material.dart';
+ 
+ import '../models/app_settings.dart';
++import '../services/android_platform.dart';
+ import '../services/auto_start_service.dart';
+ import '../services/settings_controller.dart';
+ import '../services/timer_controller.dart';
+ import '../services/window_presenter.dart';
++import '../theme/app_colors.dart';
+ import '../utils/duration_format.dart';
+ import '../widgets/section_card.dart';
+ import '../widgets/strength_selector.dart';
+@@ -65,9 +67,8 @@ class SettingsPage extends StatelessWidget {
+                     // ── 提醒强度 ──
+                     SectionCard(
+                       title: '提醒强度',
+-                      subtitle: '三级都持续 1 分钟。中度用「最大化 + 置顶」盖住'
+-                          '其他软件（留一条任务栏），只能点「我知道了」或'
+-                          '右上角 × 关闭；重度「全屏接管」1 分钟内没有关闭入口',
++                      subtitle: '三级都持续 1 分钟。轻度只发通知、不打断；'
++                          '中度盖住屏幕但可以关；重度盖住屏幕，1 分钟内没有关闭入口',
+                       child: StrengthSelector(
+                         value: s.strength,
+                         compact: true,
+@@ -76,6 +77,32 @@ class SettingsPage extends StatelessWidget {
+                     ),
+                     const SizedBox(height: 16),
+ 
++                    // ── 提醒时的声音（Q7）──
++                    SectionCard(
++                      title: '提醒时的声音',
++                      subtitle: '开启后提醒会发出声音'
++                          '${AndroidPlatform.isSupported ? '并震动' : ''}，'
++                          '默认关闭（纯视觉提醒）',
++                      trailing: Switch(
++                        value: s.alertWithSound,
++                        onChanged: settings.setAlertWithSound,
++                      ),
++                      child: Text(
++                        '提醒的目的是打断，不是吓人一跳 —— 在办公室、'
++                        '图书馆这类地方突然响一声，用户下次就不敢开着它了，'
++                        '所以默认是静音的。\n\n'
++                        '轻度提醒走系统通知，这个开关决定那条通知响不响；'
++                        '中 / 重度提醒是直接铺满屏幕的，屏幕一亮本来就躲不掉，'
++                        '声音只是加一层保险。',
++                        style: TextStyle(
++                          fontSize: 12.5,
++                          height: 1.65,
++                          color: Theme.of(context).colorScheme.onSurfaceVariant,
++                        ),
++                      ),
++                    ),
++                    const SizedBox(height: 16),
++
+                     // ── 外观 ──
+                     SectionCard(
+                       title: '字体大小',
+@@ -179,26 +206,39 @@ class SettingsPage extends StatelessWidget {
+                     ),
+                     const SizedBox(height: 16),
+ 
+-                    // ── 托盘与开机启动（Windows 桌面端）──
+-                    _TraySection(settings: settings),
+-                    const SizedBox(height: 16),
++                    // ── 托盘与开机启动（仅桌面端）──
++                    // Android 上压根没有「托盘」这个概念，整张卡片都不显示；
++                    // 它那边对应的是下面的「后台运行与提醒权限」
++                    if (WindowPresenter.isSupported) ...<Widget>[
++                      _TraySection(settings: settings),
++                      const SizedBox(height: 16),
++                    ],
++
++                    // ── 后台运行与提醒权限（仅 Android）──
++                    if (AndroidPlatform.isSupported) ...<Widget>[
++                      const _AndroidSystemSection(),
++                      const SizedBox(height: 16),
++                    ],
+ 
+                     // ── 说明 ──
+                     SectionCard(
+                       title: '关于当前版本',
+-                      subtitle: '阶段 4 已完成 · Windows',
++                      subtitle: '阶段 6 已完成 · Windows + Android',
+                       child: Text(
+                         '已经能用的：启动确认、设定时长与强度、按亮屏时长计时、'
+-                        '到点循环提醒；轻度弹 Windows 系统通知，中度最大化 + '
+-                        '置顶盖住其他软件，重度全屏接管且 1 分钟内不可关'
+-                        '（每天有 3 次「紧急跳过」）；可设免打扰时段；'
+-                        '关窗口缩到托盘继续计时，托盘右键可退出或改设置；'
+-                        '支持开机自启；息屏自动暂停计时，回来时按 '
+-                        '${TimerController.sleepGrace.inSeconds} 秒宽限期决定'
+-                        '接着算还是重新开始。\n\n'
++                        '到点循环提醒；轻度弹系统通知（不打断），中度盖住屏幕'
++                        '但可以关，重度铺满屏幕且 1 分钟内不可关（每天有 3 次'
++                        '「紧急跳过」）；可设免打扰时段；提醒可以出声'
++                        '（默认纯视觉）；息屏自动暂停计时，回来时按 '
++                        '${TimerController.sleepGrace.inSeconds} 秒宽限期'
++                        '决定接着算还是重新开始。\n\n'
++                        'Windows 上还有：关窗口缩到托盘继续计时，'
++                        '托盘右键可退出或改设置；支持开机自启。\n\n'
++                        'Android 上还有：App 在后台时用「全屏通知」'
++                        '把提醒界面顶到前台（需要在系统里放行，见上一张卡片）。\n\n'
+                         '还没做的（后续阶段）：\n'
+-                        '· Android 端适配（亮屏广播 + 前台服务保活）\n'
+-                        '· 提醒时播放声音 / 震动的开关',
++                        '· Android 前台服务常驻通知（通知栏显示剩余时间）\n'
++                        '· 主界面显示今日剩余应急次数',
+                         style: TextStyle(
+                           fontSize: 13,
+                           height: 1.7,
+@@ -476,6 +516,294 @@ class _SwitchRow extends StatelessWidget {
+ // 定时深色模式
+ // ══════════════════════════════════════════════════════════════
+ 
++// ══════════════════════════════════════════════════════════
++// Android · 后台运行检查清单
++// ══════════════════════════════════════════════════════════
++
++/// 「后台运行与提醒权限」检查清单（仅 Android）
++///
++/// 这里几项**都不是 App 内的设置**，而是**系统级开关** —— App 自己改不了，
++/// 只能引导用户去系统设置里点。所以做成一目了然的清单：
++/// 哪项没就位、为什么需要它、去哪儿开。
++///
++/// ## 为什么每次回到前台都要重查一遍
++///
++/// 用户点「去设置」离开 App，在系统设置里点完再回来 —— 到底点成了没有，
++/// **只有系统自己知道**，App 这边猜不得。所以挂了 `WidgetsBindingObserver`，
++/// 一回到前台就重新读一次。
++///
++/// 这也正是 `AndroidPlatform.requestNotificationPermission` 刻意不做回执的
++/// 原因：少维护一条「挂起的回调」，就少一处能出错的地方。
++///
++/// ## 为什么不能悄悄帮用户搞定
++///
++/// 除了通知权限（能弹标准运行时对话框），其余几项在国产 ROM 上
++/// **没有统一的申请 API** —— 自启动、全屏通知、电池白名单，各家都藏在
++/// 自己的设置里，而且大多不允许第三方直接跳转去申请。与其写一堆注定
++/// 被拒的自动申请，不如老实给用户一张清单。
++class _AndroidSystemSection extends StatefulWidget {
++  const _AndroidSystemSection();
++
++  @override
++  State<_AndroidSystemSection> createState() => _AndroidSystemSectionState();
++}
++
++class _AndroidSystemSectionState extends State<_AndroidSystemSection>
++    with WidgetsBindingObserver {
++  /// `null` = 还没读到（正在读，或者读失败）
++  AndroidSystemStatus? _status;
++
++  @override
++  void initState() {
++    super.initState();
++    WidgetsBinding.instance.addObserver(this);
++    _refresh();
++  }
++
++  @override
++  void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
++    super.dispose();
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    // 用户可能刚从系统设置里回来 —— 重新确认一遍
++    if (state == AppLifecycleState.resumed) _refresh();
++  }
++
++  Future<void> _refresh() async {
++    final status = await AndroidPlatform.getStatus();
++    if (!mounted) return;
++    setState(() => _status = status);
++  }
++
++  /// 跳一个系统设置页；跳不过去就退回应用详情页。
++  ///
++  /// 跳过去之后 App 会进入后台，回来时上面那个 lifecycle 回调会自动重查，
++  /// 所以这里不需要（也不该）手动刷新 —— 手动刷新只会读到「还没改」的旧状态。
++  Future<void> _go(Future<bool> Function() action) async {
++    final ok = await action();
++    if (!mounted || ok) return;
++    // 目标页面在这台机器上不存在（部分 ROM 会砍掉）→ 退回应用详情页，
++    // 用户至少还能自己翻到
++    await AndroidPlatform.openAppSettings();
++  }
++
++  /// 清单项之间那条分隔线。
++  ///
++  /// 写成函数而不是共用一个变量 —— 同一个 Widget 实例插进树里多次虽然
++  /// 不报错，但读代码的人会疑神疑鬼，不如每次都新建一个。
++  Widget _divider(BuildContext context) => Divider(
++        height: 26,
++        color: Theme.of(context).colorScheme.outlineVariant,
++      );
++
++  @override
++  Widget build(BuildContext context) {
++    final status = _status;
++
++    // 还没读到 —— 不假装一切正常（那会让人以为提醒是好的），
++    // 也不先甩一屏红叉，就说正在读
++    if (status == null) {
++      return const SectionCard(
++        title: '后台运行与提醒权限',
++        subtitle: '正在读取系统状态…',
++        child: Padding(
++          padding: EdgeInsets.symmetric(vertical: 14),
++          child: Center(
++            child: SizedBox(
++              width: 20,
++              height: 20,
++              child: CircularProgressIndicator(strokeWidth: 2),
++            ),
++          ),
++        ),
++      );
++    }
++
++    return SectionCard(
++      title: '后台运行与提醒权限',
++      subtitle: status.allGood
++          ? '四项都没问题 —— 提醒在最严格的情况下也能弹出来'
++          : '还有 ${status.pendingCount} 项没就位。这几项都是系统的开关，'
++              'App 自己改不了，得您手动去点一下',
++      child: Column(
++        children: <Widget>[
++          // ① 通知 —— 没有它，轻度提醒等于不存在
++          _PermissionRow(
++            title: '通知',
++            description: '轻度提醒就是一条通知。'
++                '没这个权限，通知会被系统直接丢掉 —— 不报错，就是没有。',
++            ok: status.notificationsReady,
++            actionLabel: '去开启',
++            onAction: () => _go(
++              status.notificationPermission
++                  // 权限给了、但通知总开关被关了 → 去通知设置页
++                  ? AndroidPlatform.openNotificationSettings
++                  // 权限还没给 → 弹系统的授权对话框（Android 13+）
++                  : AndroidPlatform.requestNotificationPermission,
++            ),
++          ),
++          _divider(context),
++
++          // ② 电池优化白名单 —— 没有它，息屏后计时会原地停摆
++          _PermissionRow(
++            title: '后台不被冻结',
++            description: '手机息屏一会儿，系统就会把后台应用冻住。'
++                '没加入白名单的话，eye眼 会在那一刻原地停摆 ——'
++                '计时不走了，早上醒来也不会有提醒。',
++            ok: status.batteryUnrestricted,
++            actionLabel: '去放行',
++            onAction: () =>
++                _go(AndroidPlatform.openIgnoreBatteryOptimizations),
++          ),
++          _divider(context),
++
++          // ③ 全屏通知 —— 没有它，App 在后台时提醒压不上来
++          _PermissionRow(
++            title: '全屏通知',
++            description: '有它才能在您刷别的软件时，把提醒界面顶到最前面。'
++                'Android 14 起系统默认不给普通应用，需要单独放行。',
++            ok: status.fullScreenIntent,
++            actionLabel: '去放行',
++            onAction: () => _go(AndroidPlatform.openFullScreenIntentSettings),
++          ),
++          _divider(context),
++
++          // ④ 自启动 —— 状态查不到，只能给个入口
++          _PermissionRow(
++            title: '开机自动启动',
++            description: '想让 eye眼 开机后自己跑起来就开它。'
++                '这一项各家系统都不开放查询，所以这里只能给个入口，'
++                '具体开没开成得您自己看一眼。',
++            ok: null, // null = 查不到，见 _PermissionRow 的说明
++            actionLabel: '去设置',
++            onAction: () => _go(AndroidPlatform.openAutoStartSettings),
++          ),
++        ],
++      ),
++    );
++  }
++}
++
++/// 检查清单里的一行：状态图标 + 标题 + 说明 +（没就位时）一个「去设置」
++///
++/// [ok] 是三态的，这是这个组件唯一值得说的地方：
++///
++///   - `true`  已就位，右侧标一个「已就位」
++///   - `false` 需要用户处理，橙叹号 + 按钮
++///   - `null`  **查不到**（比如各家 ROM 的自启动状态），灰问号 + 按钮。
++///     老实说「我不知道」比假装「已开启」强 —— 假装开启会让用户
++///     以为万事俱备，实际上一声不吭。
++class _PermissionRow extends StatelessWidget {
++  const _PermissionRow({
++    required this.title,
++    required this.description,
++    required this.ok,
++    required this.actionLabel,
++    required this.onAction,
++  });
++
++  final String title;
++  final String description;
++
++  /// 三态，含义见类注释
++  final bool? ok;
++
++  final String actionLabel;
++  final Future<void> Function() onAction;
++
++  @override
++  Widget build(BuildContext context) {
++    final scheme = Theme.of(context).colorScheme;
++    final ready = ok == true;
++
++    final Color statusColor;
++    final IconData statusIcon;
++    if (ok == true) {
++      statusColor = AppColors.ok;
++      statusIcon = Icons.check_circle_rounded;
++    } else if (ok == false) {
++      statusColor = AppColors.warn;
++      statusIcon = Icons.error_rounded;
++    } else {
++      statusColor = scheme.onSurfaceVariant;
++      statusIcon = Icons.help_rounded;
++    }
++
++    return Row(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: <Widget>[
++        Padding(
++          padding: const EdgeInsets.only(top: 2),
++          child: Icon(statusIcon, size: 19, color: statusColor),
++        ),
++        const SizedBox(width: 12),
++        Expanded(
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: <Widget>[
++              Row(
++                children: <Widget>[
++                  Expanded(
++                    child: Text(
++                      title,
++                      style: TextStyle(
++                        fontSize: 15,
++                        fontWeight: FontWeight.w600,
++                        color: scheme.onSurface,
++                      ),
++                    ),
++                  ),
++                  if (ready)
++                    Text(
++                      '已就位',
++                      style: TextStyle(fontSize: 12.5, color: statusColor),
++                    ),
++                ],
++              ),
++              const SizedBox(height: 3),
++              Text(
++                description,
++                style: TextStyle(
++                  fontSize: 12.5,
++                  height: 1.5,
++                  color: scheme.onSurfaceVariant,
++                ),
++              ),
++              if (!ready) ...<Widget>[
++                const SizedBox(height: 10),
++                SizedBox(
++                  height: 34,
++                  child: OutlinedButton(
++                    onPressed: () {
++                      onAction();
++                    },
++                    style: OutlinedButton.styleFrom(
++                      padding: const EdgeInsets.symmetric(horizontal: 14),
++                      foregroundColor: scheme.primary,
++                      side: BorderSide(color: scheme.primary.withAlpha(90)),
++                      textStyle: const TextStyle(
++                        fontSize: 13,
++                        fontWeight: FontWeight.w600,
++                      ),
++                      shape: RoundedRectangleBorder(
++                        borderRadius: BorderRadius.circular(8),
++                      ),
++                    ),
++                    child: Text(actionLabel),
++                  ),
++                ),
++              ],
++            ],
++          ),
++        ),
++      ],
++    );
++  }
++}
++
+ class _TimeRangeBlock extends StatelessWidget {
+   const _TimeRangeBlock({
+     required this.title,
+diff --git a/lib/services/android_platform.dart b/lib/services/android_platform.dart
+new file mode 100644
+index 0000000..d716f51
+--- /dev/null
++++ b/lib/services/android_platform.dart
+@@ -0,0 +1,176 @@
++import 'dart:io';
++
++import 'package:flutter/foundation.dart';
++import 'package:flutter/services.dart';
++
++import '../utils/eye_log.dart';
++
++/// eye眼 · Android 各项系统状态（阶段 5）
++///
++/// 每一项都从**用户视角**命名：`true` = 这一项不用管了。
++/// 界面上直接拿来画勾或叉，不做二次推断 —— 推断散了就没人说得清
++/// 「这一项到底算不算通过」。
++@immutable
++class AndroidSystemStatus {
++  const AndroidSystemStatus({
++    required this.notificationsEnabled,
++    required this.notificationPermission,
++    required this.batteryUnrestricted,
++    required this.fullScreenIntent,
++  });
++
++  /// 通知**总开关**（系统设置里 eye眼的通知有没有被整个关掉）
++  final bool notificationsEnabled;
++
++  /// 通知的运行时权限（Android 13+ 才有这一层，更低版本恒为已授予）
++  final bool notificationPermission;
++
++  /// 已经在「电池优化白名单」里。
++  ///
++  /// 不在白名单里的话，国产 ROM 会在息屏后把进程冻住 —— 计时原地停摆，
++  /// 早上醒来也不会有任何提醒。
++  final bool batteryUnrestricted;
++
++  /// 系统允许本应用使用「全屏通知」。
++  ///
++  /// Android 14（API 34）起这一项默认对普通应用**关闭**，要用户手动开。
++  /// 没过这一关，App 在后台时中 / 重度提醒就被迫降级成一条普通横幅。
++  final bool fullScreenIntent;
++
++  /// 通知这条路通不通 —— 轻度提醒能不能弹出来全看它
++  bool get notificationsReady => notificationsEnabled && notificationPermission;
++
++  /// 三项「要用户去设置里点一下」的事：通知、电池、全屏通知
++  bool get allGood =>
++      notificationsReady && batteryUnrestricted && fullScreenIntent;
++
++  /// 还有几项没搞定（用来决定设置页上要不要挂个红点）
++  int get pendingCount => <bool>[
++        notificationsReady,
++        batteryUnrestricted,
++        fullScreenIntent,
++      ].where((ok) => !ok).length;
++}
++
++/// eye眼 · Android 平台杂务门面（阶段 6）
++///
++/// 对应原生侧 `android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt`。
++/// 是三件事的入口，跟原生那个类一一对应：
++///
++/// | 干什么 | 方法 |
++/// |---|---|
++/// | 查各种权限状态 | [getStatus] |
++/// | 跳到对应的系统设置页 | `openXxxSettings` 系列 |
++/// | 提醒期间让屏幕保持亮着 | [setKeepScreenOn] |
++///
++/// ## 为什么全是「查」和「跳」，没有「申请」
++///
++/// 除了通知权限（`POST_NOTIFICATIONS`）能走标准运行时弹窗，其余几项
++/// 在国产 ROM 上**没有统一的申请 API** —— 自启动、后台弹出界面、
++/// 电池白名单，各家都在自己的设置里，而且大多不允许第三方直接跳转去申请。
++/// 与其写一堆注定被拒的自动申请，不如老实给用户一张清单：
++/// 每一项说明「为什么需要」+ 一个「去设置」按钮。
++///
++/// 所以这个类的用法固定是：**进设置页时 [getStatus] 查一次 → 用户点按钮
++/// [openXxxSettings] 跳出去 → 回到前台时再 [getStatus] 查一次**。
++/// 「回来时重新查」这一步不能省：用户到底有没有在系统设置里点成功，
++/// 只有系统自己知道，App 这边猜不得。
++class AndroidPlatform {
++  AndroidPlatform._();
++
++  /// 与 `AndroidBridge.kt` 里的 CHANNEL_NAME 必须一致
++  static const MethodChannel _channel = MethodChannel('eye/android');
++
++  /// 只有 Android 有这些东西
++  static bool get isSupported => Platform.isAndroid;
++
++  // ── 查状态 ──────────────────────────────────────────────
++
++  /// 读一次系统状态。
++  ///
++  /// 返回 `null` 表示**没读到**（不是 Android / 原生桥缺失 / 调用失败）。
++  /// 界面拿 `null` 显示「读取失败」，而不是假装一切正常 ——
++  /// 假装正常会让用户以为提醒是好的，实际上一声不吭。
++  static Future<AndroidSystemStatus?> getStatus() async {
++    if (!isSupported) return null;
++    try {
++      final raw = await _channel.invokeMapMethod<String, bool>('getStatus');
++      if (raw == null) return null;
++      return AndroidSystemStatus(
++        notificationsEnabled: raw['notificationsEnabled'] ?? false,
++        notificationPermission: raw['notificationPermission'] ?? false,
++        batteryUnrestricted: raw['batteryUnrestricted'] ?? false,
++        fullScreenIntent: raw['fullScreenIntent'] ?? false,
++      );
++    } on MissingPluginException {
++      eyeLog('Android 平台通道不可用（原生桥没编进来？）');
++      return null;
++    } on PlatformException catch (e) {
++      eyeLog('读取 Android 系统状态失败：$e');
++      return null;
++    }
++  }
++
++  // ── 跳系统设置 ──────────────────────────────────────────
++
++  /// 弹系统的通知权限对话框（Android 13+；更低版本直接返回 true）。
++  ///
++  /// **不回执**是刻意的，见 `AndroidBridge.requestNotificationPermission`
++  /// 的注释：调用方过一会儿重新 [getStatus] 就行。
++  static Future<bool> requestNotificationPermission() =>
++      _invoke('requestNotifications', '申请通知权限');
++
++  /// 本应用的通知设置页
++  static Future<bool> openNotificationSettings() =>
++      _invoke('openNotificationSettings', '打开通知设置');
++
++  /// 系统的「是否允许电池优化」对话框（点「允许」即进白名单）
++  static Future<bool> openIgnoreBatteryOptimizations() =>
++      _invoke('openIgnoreBatteryOptimizations', '打开电池优化设置');
++
++  /// 「允许全屏通知」设置页（Android 14+）
++  static Future<bool> openFullScreenIntentSettings() =>
++      _invoke('openFullScreenIntentSettings', '打开全屏通知设置');
++
++  /// 自启动管理页（各家 ROM 的页面都不一样，原生侧会挨个试）
++  static Future<bool> openAutoStartSettings() =>
++      _invoke('openAutoStartSettings', '打开自启动设置');
++
++  /// 本应用的应用详情页 —— 什么都跳不过去时的最终兜底
++  static Future<bool> openAppSettings() =>
++      _invoke('openAppSettings', '打开应用设置');
++
++  /// 统一走一遍异常兜底，省得每个方法抄一遍 try/catch
++  static Future<bool> _invoke(String method, String what) async {
++    if (!isSupported) return false;
++    try {
++      return await _channel.invokeMethod<bool>(method) ?? false;
++    } on MissingPluginException {
++      eyeLog('$what失败：原生桥不可用');
++      return false;
++    } on PlatformException catch (e) {
++      eyeLog('$what失败：$e');
++      return false;
++    }
++  }
++
++  // ── 屏幕常亮 ────────────────────────────────────────────
++
++  /// 提醒的那 1 分钟里让屏幕保持亮着。
++  ///
++  /// ⚠️ **开和关必须配平**（`WindowPresenter.release` 里会关掉）。
++  /// 只开不关会一直吃电，而且用户完全察觉不到是谁干的。
++  static Future<void> setKeepScreenOn(bool on) async {
++    if (!isSupported) return;
++    try {
++      await _channel.invokeMethod<void>('setKeepScreenOn', <String, Object?>{
++        'on': on,
++      });
++    } on PlatformException catch (e) {
++      // 拿不到就算了，最多是提醒期间屏幕可能自己黑掉
++      eyeLog('设置屏幕常亮失败：$e');
++    } on MissingPluginException {
++      // 原生桥不在，静默跳过
++    }
++  }
++}
+diff --git a/lib/services/app_runtime.dart b/lib/services/app_runtime.dart
+index c0af62b..0b7c242 100644
+--- a/lib/services/app_runtime.dart
++++ b/lib/services/app_runtime.dart
+@@ -1,3 +1,5 @@
++import 'dart:async';
++
+ import 'package:flutter/widgets.dart';
+ import 'package:window_manager/window_manager.dart';
+ 
+@@ -19,6 +21,72 @@ class AppRuntime {
+   static final GlobalKey<NavigatorState> navigatorKey =
+       GlobalKey<NavigatorState>();
+ 
++  // ── 前台 / 后台（Android 需要）───────────────────────────
++
++  /// App 当前是不是在前台。
++  ///
++  /// **由 [EyeApp] 里的 `WidgetsBindingObserver` 负责刷新**，
++  /// 别的地方只读不写 —— 写的地方多了，状态迟早对不上。
++  ///
++  /// 桌面端用不到它（窗口一直在，只是可能被盖住），
++  /// Android 上则必须有：只有知道自己在后台，才知道提醒前得先想办法
++  /// 把界面弄回前台来，见 [waitForForeground]。
++  static final ValueNotifier<bool> foreground = ValueNotifier<bool>(true);
++
++  /// App 现在是不是在前台
++  static bool get isForeground => foreground.value;
++
++  /// 等 App 回到前台，最多等 [timeout]。
++  ///
++  /// 返回 `true` = 真的回来了；`false` = 超时（用户没理那条通知，
++  /// 或者全屏 Intent 权限没给，系统压根没拉起界面）。
++  ///
++  /// ## 它解决的是什么问题
++  ///
++  /// Android 上「App 在后台时到点了」的流程是这样的：
++  ///
++  /// ```
++  /// 计时到点
++  ///   → 发一条带全屏 Intent 的通知（系统唯一允许的后台拉起手段）
++  ///   → 系统把 MainActivity 拉到前台（耗时通常 < 1 秒，但不保证）
++  ///   → 这里等到「前台」这个事实
++  ///   → 才开始弹那一分钟的提醒界面
++  /// ```
++  ///
++  /// 少了这一步的话，提醒会**在后台就开始倒计时** —— 用户切回来时
++  /// 可能只剩十几秒，甚至已经结束了。
++  ///
++  /// 超时返回 `false` 而不是抛异常：拉不起来是很正常的情况
++  /// （用户没给全屏 Intent 权限、系统出于省电把启动拦了），
++  /// 这时照常提醒即可，只是用户得自己切回来才看得见。
++  static Future<bool> waitForForeground({
++    Duration timeout = const Duration(seconds: 8),
++  }) async {
++    if (foreground.value) return true;
++
++    final completer = Completer<bool>();
++
++    void onChange() {
++      if (foreground.value && !completer.isCompleted) {
++        completer.complete(true);
++      }
++    }
++
++    foreground.addListener(onChange);
++    final timer = Timer(timeout, () {
++      if (!completer.isCompleted) completer.complete(false);
++    });
++
++    try {
++      return await completer.future;
++    } finally {
++      // ⚠️ 两样都必须收干净：监听漏了会随着每轮提醒越积越多，
++      // 定时器漏了会在 8 秒后对着一个已经完成的 future 干吼
++      foreground.removeListener(onChange);
++      timer.cancel();
++    }
++  }
++
+   /// 由 [EyeApp] 装上的「推设置页」动作
+   /// （设置页要 timer / settings 两个实例，只有 App 那一层拿得到）
+   static Future<void> Function()? _openSettings;
+diff --git a/lib/services/notification_service.dart b/lib/services/notification_service.dart
+index 1c5892f..7759c65 100644
+--- a/lib/services/notification_service.dart
++++ b/lib/services/notification_service.dart
+@@ -1,33 +1,59 @@
+ import 'dart:io';
+ 
++import 'package:flutter/services.dart';
+ import 'package:local_notifier/local_notifier.dart';
+ import '../utils/eye_log.dart';
+ 
+-/// 系统通知服务 —— 轻度提醒走这条路
++/// eye眼 · 系统通知服务 —— 轻度提醒走这条路
+ ///
+-/// 在 Windows 上表现为「通知中心」的吐司通知：从屏幕右下角滑出，几秒后
+-/// 自动收进通知中心。**它不抢焦点、不遮挡任何窗口**，用户正在用什么软件
+-/// 都不用停下来 —— 这正是「轻度 = 通知」该有的样子。
++/// 两个平台各有一套实现，但表现是一回事：**不抢焦点、不遮挡任何窗口**，
++/// 用户正在用什么软件都不用停下来 —— 这正是「轻度 = 通知」该有的样子。
++///
++/// | 平台 | 底层实现 | 具体表现 |
++/// |---|---|---|
++/// | Windows / macOS / Linux | `local_notifier` | 右下角滑出的吐司，几秒后收进通知中心 |
++/// | Android | 原生 `NotificationBridge.kt` | 通知栏横幅（heads-up），可下拉查看 |
+ ///
+ /// 对比原来的做法（在 eye眼 自己的窗口里画一条横幅）：窗口一旦被切到后台，
+ /// 那条横幅谁也看不见，等于没提醒。
+ ///
+-/// ## 为什么用 `ShortcutPolicy.requireCreate`
++/// ## Windows：为什么用 `ShortcutPolicy.requireCreate`
+ ///
+ /// Windows 不允许「没有身份」的进程发通知。系统识别身份靠的是
+ /// 「开始菜单里的快捷方式 + AUMID（应用用户模型 ID）」这组东西。
+ /// `flutter run` 跑出来的程序没有安装过程，也就没有这条快捷方式 ——
+ /// `local_notifier` 的默认策略 `requireCreate` 会替我们补一条，
+ /// 少了它通知会被系统静默丢弃（不报错，就是没有）。
++///
++/// ## Android：为什么自己写原生，不引 `flutter_local_notifications`
++///
++/// 那个包能干的活 `NotificationBridge` 都干了，而且更好控制：
++/// 本应用还要做**前台服务常驻通知**（显示剩余时间），那时无论如何都得写
++/// 原生 Service，索性把通知也放在原生层。少一个依赖就少一份镜像下载、
++/// 版本冲突和 tree-shaking 的风险。
++///
++/// 另外 Android 8.0 起「通知的声音 / 震动」属于**渠道**属性，创建后改不了，
++/// 所以原生侧预建了 `eye_reminder_silent` / `eye_reminder_alert` 两条渠道，
++/// [show] 的 `silent` 参数就是在这两条之间切换（见 Q7）。
+ class NotificationService {
+   NotificationService._();
+ 
+   static final NotificationService instance = NotificationService._();
+ 
+-  /// 只有桌面平台有这套接口。
+-  /// Android 侧要在阶段 4 换成前台服务 + `flutter_local_notifications`。
++  /// Android 侧的原生通道，与 `NotificationBridge.kt` 里的常量必须一致
++  static const MethodChannel _androidChannel = MethodChannel(
++    'eye/notifications',
++  );
++
++  /// 有系统通知能力的平台。
++  ///
++  /// Android 从**阶段 6**（移植 Android）起接进来了：在此之前它是 `false`，
++  /// 轻度提醒只能退回应用内横幅 —— 用户切走就看不见，等于没提醒。
+   static bool get isSupported =>
+-      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
++      Platform.isWindows ||
++      Platform.isMacOS ||
++      Platform.isLinux ||
++      Platform.isAndroid;
+ 
+   bool _ready = false;
+ 
+@@ -38,7 +64,12 @@ class NotificationService {
+   Future<void> init({String appName = 'eye眼'}) async {
+     if (!isSupported || _ready) return;
+     try {
+-      await localNotifier.setup(appName: appName);
++      if (Platform.isAndroid) {
++        // 原生侧顺带把两条通知渠道建好（静音 / 有声）
++        await _androidChannel.invokeMethod<bool>('init');
++      } else {
++        await localNotifier.setup(appName: appName);
++      }
+       _ready = true;
+     } catch (e, s) {
+       // 通知发不出去不该让程序崩掉 —— [show] 会返回 false，
+@@ -51,16 +82,52 @@ class NotificationService {
+   /// 弹一条系统通知。
+   ///
+   /// 返回 `true` 表示系统已经接收；返回 `false` 表示这条路走不通
+-  /// （平台不支持 / 初始化失败 / 系统关闭了通知），调用方应当兜底。
++  /// （平台不支持 / 初始化失败 / 系统关闭了通知 / 用户没给通知权限），
++  /// 调用方应当兜底。
++  ///
++  /// [silent] `true` = 不发声（Android 上顺带不震动）。
++  /// 由用户的「提醒时发出声音」设置决定，默认纯视觉（Q7）。
++  ///
++  /// [fullScreen] **仅 Android 有意义的**：附带「全屏 Intent」，
++  /// 让系统在 App 处于后台时把提醒界面拉回前台。
++  ///
++  /// ⚠️ 这是 Android 10 起**唯一**被官方允许的后台拉起界面的方式：
++  /// 后台应用直接 `startActivity` 会被系统拦掉（不报错，就是没反应）。
++  /// 少了它，用户正在刷别的软件时，中 / 重度提醒就只剩一条通知 ——
++  /// 「强制休息」也就无从谈起了。
++  ///
++  /// Android 14 起这一项还要用户单独放行，见 [AndroidPlatform]。
++  ///
++  /// Windows 侧忽略这个参数：那边中 / 重度提醒不需要「拉起」，
++  /// 它们直接抢窗口（`WindowPresenter`）。
+   Future<bool> show({
+     required String title,
+     String? body,
+     bool silent = false,
++    bool fullScreen = false,
+   }) async {
+     if (!isSupported) return false;
+     if (!_ready) await init();
+     if (!_ready) return false;
+ 
++    if (Platform.isAndroid) {
++      return _showAndroid(
++        title: title,
++        body: body,
++        silent: silent,
++        fullScreen: fullScreen,
++      );
++    }
++    return _showDesktop(title: title, body: body, silent: silent);
++  }
++
++  // ── 桌面平台（local_notifier）────────────────────────────
++
++  Future<bool> _showDesktop({
++    required String title,
++    String? body,
++    required bool silent,
++  }) async {
+     try {
+       final notification = LocalNotification(
+         title: title,
+@@ -77,4 +144,32 @@ class NotificationService {
+       return false;
+     }
+   }
++
++  // ── Android（原生通道）──────────────────────────────────
++
++  Future<bool> _showAndroid({
++    required String title,
++    String? body,
++    required bool silent,
++    required bool fullScreen,
++  }) async {
++    try {
++      final ok = await _androidChannel.invokeMethod<bool>(
++        'show',
++        <String, Object?>{
++          'title': title,
++          'body': body,
++          'silent': silent,
++          'fullScreen': fullScreen,
++        },
++      );
++      return ok ?? false;
++    } on MissingPluginException {
++      eyeLog('Android 通知通道不可用（原生桥没编进来？）');
++      return false;
++    } on PlatformException catch (e) {
++      eyeLog('发送 Android 通知失败：$e');
++      return false;
++    }
++  }
+ }
+diff --git a/lib/services/screen_state_service.dart b/lib/services/screen_state_service.dart
+index 0b5e637..a655387 100644
+--- a/lib/services/screen_state_service.dart
++++ b/lib/services/screen_state_service.dart
+@@ -17,16 +17,26 @@ enum ScreenState {
+       raw == 'off' ? ScreenState.off : ScreenState.on;
+ }
+ 
+-/// eye眼 · 屏幕状态服务（阶段 4）
++/// eye眼 · 屏幕状态服务（阶段 4 / 阶段 6）
+ ///
+ /// 这个类只干一件事：**把平台的「屏幕灭了 / 亮了」转成 Dart 事件**。
+ /// 至于亮度多久要清零、60 秒宽限期怎么算，全在 `TimerController` 里，
+ /// 这边一个字节的计时逻辑都没有。
+ ///
+-/// ## 信号从哪来
++/// ## 信号从哪来 —— 两个平台，同一条通道
+ ///
+-/// Windows 侧原生代码（`windows/runner/flutter_window.cpp`）注册了
+-/// `GUID_CONSOLE_DISPLAY_STATE` 电源通知，覆盖：
++/// | 平台 | 原生实现 | 通道名 |
++/// |---|---|---|
++/// | Windows | `windows/runner/flutter_window.cpp` 注册 `GUID_CONSOLE_DISPLAY_STATE` 电源通知 | `eye/screen_state` |
++/// | Android | `android/.../ScreenStateBridge.kt` 动态注册 `ACTION_SCREEN_ON/OFF` 广播 | `eye/screen_state` |
++///
++/// **通道名、方法名（`getScreenState` / `screenStateChanged`）、参数
++/// （`"on"` / `"off"`）两边完全一致**，所以这个文件不需要知道自己跑在哪儿 ——
++/// 以后再有新平台，照着这份协议实现一遍就行。
++///
++/// ## 两边各自收得到什么
++///
++/// Windows 侧覆盖：
+ ///
+ /// | 场景 | 收得到吗 |
+ /// |---|---|
+@@ -37,13 +47,18 @@ enum ScreenState {
+ /// | **按显示器上那颗物理电源键** | ❌ 显示器直接断电，系统不知道 |
+ /// | 锁屏但屏幕没黑（没设超时） | ❌ 按需求，屏幕亮着就算在计时 |
+ ///
+-/// 最后两种是任何软件都拿不到的，不折腾。真发生了，还有
+-/// `TimerController` 的「墙钟跳变」兜底。
++/// Android 侧覆盖：
+ ///
+-/// ## 别的平台
++/// | 场景 | 收得到吗 |
++/// |---|---|
++/// | 用户按电源键息屏 | ✅ |
++/// | 系统自动息屏（超时） | ✅ |
++/// | 锁屏后息屏 | ✅ |
++/// | **「屏幕变暗」但还没灭** | ❌ 按需求，亮着就算在计时（D4）|
++/// | App 进程被系统回收之后再息屏 | ❌ 进程都没了，计时本来就该重来 |
+ ///
+-/// 阶段 4 只在 Windows 落地。Android 上这里返回「一直亮着」，
+-/// 计时行为跟以前完全一样（等 Android 适配那轮再接亮屏广播）。
++/// 拿不到的那几种是任何软件都拿不到的，不折腾。真发生了，还有
++/// `TimerController` 的「墙钟跳变 + 熄屏看门狗」两条兜底。
+ class ScreenStateService extends ChangeNotifier {
+   ScreenStateService._();
+ 
+@@ -56,15 +71,18 @@ class ScreenStateService extends ChangeNotifier {
+   ScreenState _state = ScreenState.on;
+   ScreenState get state => _state;
+ 
+-  /// 屏幕是不是亮着。非 Windows 平台恒为 `true`。
++  /// 屏幕是不是亮着。
++  ///
++  /// 没接原生信号的平台（或原生接口缺失时）恒为 `true`，
++  /// 等于「息屏检测没启用」，计时行为退化成只看 App 有没有开着。
+   bool get isOn => _state == ScreenState.on;
+ 
+   bool _initialized = false;
+ 
+   /// 是否真的接上了平台信号。
+   ///
+-  /// Windows 上正常是 `true`；接口缺失（比如原生还没编进来）会退化成
+-  /// `false`，此时 [isOn] 永远是 `true`，等于「息屏检测没启用」。
++  /// Windows 与 Android 上正常是 `true`；接口缺失（比如原生还没编进来）
++  /// 会退化成 `false`，此时 [isOn] 永远是 `true`。
+   bool _supported = false;
+   bool get isSupported => _supported;
+ 
+@@ -76,7 +94,9 @@ class ScreenStateService extends ChangeNotifier {
+     if (_initialized) return;
+     _initialized = true;
+ 
+-    if (!Platform.isWindows) return;
++    // 目前只有 Windows 和 Android 接了这条原生信号。
++    // 别的平台静默跳过，[_supported] 保持 false。
++    if (!Platform.isWindows && !Platform.isAndroid) return;
+ 
+     _channel.setMethodCallHandler(_onPlatformCall);
+ 
+diff --git a/lib/services/settings_controller.dart b/lib/services/settings_controller.dart
+index 7920dfa..e8df973 100644
+--- a/lib/services/settings_controller.dart
++++ b/lib/services/settings_controller.dart
+@@ -109,6 +109,11 @@ class SettingsController extends ChangeNotifier {
+     return _update(_settings.copyWith(closeToTray: value));
+   }
+ 
++  /// 提醒时是否发出声音（Android 上顺带震动，见 [AppSettings.alertWithSound]）
++  Future<void> setAlertWithSound(bool value) {
++    return _update(_settings.copyWith(alertWithSound: value));
++  }
++
+   // ── 内部 ────────────────────────────────────────────────
+ 
+   Future<void> _update(AppSettings next) async {
+diff --git a/lib/services/settings_service.dart b/lib/services/settings_service.dart
+index 088bb2a..a71398e 100644
+--- a/lib/services/settings_service.dart
++++ b/lib/services/settings_service.dart
+@@ -22,6 +22,7 @@ class SettingsService {
+   static const String _kQuietStart = 'quiet_hours_start_minutes';
+   static const String _kQuietEnd = 'quiet_hours_end_minutes';
+   static const String _kCloseToTray = 'close_to_tray';
++  static const String _kAlertSound = 'alert_with_sound';
+ 
+   /// 读取全部设置；任何异常都回落到默认值
+   Future<AppSettings> load() async {
+@@ -64,6 +65,8 @@ class SettingsService {
+           fallback.quietHoursEnd,
+         ),
+         closeToTray: prefs.getBool(_kCloseToTray) ?? fallback.closeToTray,
++        alertWithSound:
++            prefs.getBool(_kAlertSound) ?? fallback.alertWithSound,
+       );
+     } catch (_) {
+       return fallback;
+@@ -85,6 +88,7 @@ class SettingsService {
+       await prefs.setInt(_kQuietStart, _encodeTime(s.quietHoursStart));
+       await prefs.setInt(_kQuietEnd, _encodeTime(s.quietHoursEnd));
+       await prefs.setBool(_kCloseToTray, s.closeToTray);
++      await prefs.setBool(_kAlertSound, s.alertWithSound);
+     } catch (_) {
+       // 忽略：设置写不进去不算致命错误
+     }
+diff --git a/lib/services/tray_service.dart b/lib/services/tray_service.dart
+index af88a98..630deb6 100644
+--- a/lib/services/tray_service.dart
++++ b/lib/services/tray_service.dart
+@@ -37,7 +37,8 @@ class TrayService with TrayListener {
+   static final TrayService instance = TrayService._();
+ 
+   /// 目前只有 Windows 端接了托盘。
+-  /// Android 没有「托盘」这个概念（阶段 4 会用前台服务保活）；
++  /// Android 没有「托盘」这个概念 —— 它那边靠「前台服务 + 常驻通知」保证进程
++  /// 不被系统回收，而且用户不需要一个托盘入口（见 docs 09）；
+   /// macOS / Linux 虽然 tray_manager 也支持，但需要另一份 .png 图标，暂不做。
+   static bool get isSupported => Platform.isWindows;
+ 
+diff --git a/lib/services/window_presenter.dart b/lib/services/window_presenter.dart
+index 264ad67..f0047a7 100644
+--- a/lib/services/window_presenter.dart
++++ b/lib/services/window_presenter.dart
+@@ -1,19 +1,33 @@
+ import 'dart:io';
+ 
++import 'package:flutter/services.dart';
+ import 'package:flutter/widgets.dart';
+ import 'package:window_manager/window_manager.dart';
+ 
+ import '../models/takeover_mode.dart';
+ import '../utils/eye_log.dart';
++import 'android_platform.dart';
+ 
+-/// 窗口接管 —— 让中 / 重度提醒真的能「盖住用户正在用的软件」
++/// eye眼 · 提醒时的「抢屏」—— 让中 / 重度提醒真的能「盖住用户正在用的东西」
+ ///
+ /// ## 为什么需要这个类
+ ///
+ /// 原来的提醒只画在 eye眼 自己的窗口里。用户一旦切到浏览器 / 编辑器，
+ /// eye眼 的窗口在后台，弹窗根本看不到 —— 等于没有提醒。
+ ///
+-/// 要解决这个问题，提醒弹出前必须先把窗口变成一块**置顶的大遮罩**：
++/// ## 两个平台，两条完全不同的路
++///
++/// | | Windows | Android |
++/// |---|---|---|
++/// | 手段 | 把窗口撑大 + 置顶 | 藏掉状态栏导航栏（沉浸式）+ 屏幕常亮 |
++/// | 平台机制 | 系统窗口管理器 | 当前 Activity 的系统栏可见性 |
++/// | 「后台怎么顶上来」 | 无需处理（窗口一直在） | **全屏 Intent 通知**，见 [NotificationService] |
++///
++/// 手机上压根没有「窗口」这回事，也就不存在最大化 / 全屏 / 置顶；但
++/// 「提醒要盖住用户正在用的东西」这个目标一样成立 —— 事实上还更好达成：
++/// 只要提醒界面在，它就是全屏的，不像桌面上还得跟别的窗口抢层级。
++///
++/// ## Windows：两条路，按强度固定绑定
+ ///
+ /// ```
+ /// 全屏接管
+@@ -65,7 +79,12 @@ class WindowPresenter {
+ 
+   static final WindowPresenter instance = WindowPresenter._();
+ 
+-  /// 只有桌面平台能接管窗口（Android 阶段 4 走别的方案）
++  /// 当前平台能不能「抢屏」。
++  ///
++  /// ⚠️ 这里的 `true` 指的是**桌面平台**（有 `window_manager` 可用）——
++  /// 类里凡是调 `windowManager.xxx` 的分支都靠它把关。
++  /// Android **不在这条路上**：它有自己的 [_engageAndroid]，
++  /// 在 [engage] 里最先分流走掉，根本不会碰到 `window_manager`。
+   static bool get isSupported =>
+       Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+ 
+@@ -88,12 +107,18 @@ class WindowPresenter {
+   /// 当前接管用的模式（没接管时是上一次用的那个）
+   TakeoverMode get engagedMode => _mode;
+ 
+-  /// 把窗口变成置顶遮罩。
++  /// 把窗口变成置顶遮罩（桌面）/ 进入沉浸式全屏（Android）。
+   ///
+   /// [mode] 决定盖住整块屏幕（含任务栏）还是只盖住工作区；
+   /// 调用方按强度取值（`TakeoverMode.forStrength`）。
+   /// 幂等：已经在接管状态时再调用直接返回。
+   Future<void> engage({required TakeoverMode mode}) async {
++    // Android 先分流 —— 它不碰 window_manager，也不需要记忆窗口状态
++    if (Platform.isAndroid) {
++      await _engageAndroid();
++      return;
++    }
++
+     if (!isSupported || _engaged) return;
+ 
+     // 先立旗子：即使下面某一步抛异常，[release] 也会老老实实去还原
+@@ -154,6 +179,13 @@ class WindowPresenter {
+   Future<void> release() async {
+     if (!_engaged) return;
+     _engaged = false;
++
++    // Android：跟 engage 对称，这里把系统栏还回去、关掉屏幕常亮
++    if (Platform.isAndroid) {
++      await _releaseAndroid();
++      return;
++    }
++
+     // 记下本次用的是哪条路，再复位默认值（下一次 engage 会重新设置）
+     final mode = _mode;
+ 
+@@ -197,6 +229,61 @@ class WindowPresenter {
+     await _attempt('归还焦点', () => windowManager.blur());
+   }
+ 
++  // ══════════════════════════════════════════════════════════
++  // Android：沉浸式全屏 + 屏幕常亮
++  // ══════════════════════════════════════════════════════════
++
++  /// Android 的「接管屏幕」
++  ///
++  /// 手机上压根没有「窗口」这回事，也就不存在最大化 / 全屏 / 置顶 ——
++  /// 但「提醒要盖住用户正在用的东西」这个目标一样成立，而且更好达成：
++  /// 只要提醒界面在，它天然就是全屏的，不用跟别的窗口抢层级。
++  ///
++  /// 所以这里只做两件桌面端不需要的事：
++  ///
++  /// 1. **藏掉状态栏和导航栏**（沉浸式）—— 不然提醒只在「屏幕中间那一块」
++  ///    铺开，上下留着系统栏，看着像个小弹窗，压迫感全无。
++  ///    用 `immersiveSticky` 而不是 `immersive`：重度提醒期间用户一碰屏幕
++  ///    系统栏就会冒出来，`sticky` 会让它几秒后自己再收回去。
++  /// 2. **让屏幕保持常亮** —— 用户盯着提醒看、没碰手机，系统到点会自己息屏；
++  ///    屏幕一灭 `ScreenStateService` 就判成「用户离开了」，计时暂停，
++  ///    界面上还会跳出「屏幕已关闭 · 计时暂停」的提示，观感很怪。
++  ///
++  /// ⚠️ 至于「App 在后台时怎么把界面顶上来」，**不归这里管**。
++  /// Android 不允许后台应用直接 `startActivity`（Android 10 起的后台启动
++  /// 限制，而且拦下来是不报错的），唯一被系统允许的正门是
++  /// 「高优先级通知 + 全屏 Intent」，见
++  /// `NotificationService.show(fullScreen: true)`。
++  Future<void> _engageAndroid() async {
++    _engaged = true;
++    // 手机上不存在「两种力度」，统一记成全屏 —— 让日志和状态与桌面端对齐
++    _mode = TakeoverMode.fullScreen;
++
++    await _attempt(
++      '隐藏系统栏',
++      () => SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
++    );
++    await _attempt('开启屏幕常亮', () => AndroidPlatform.setKeepScreenOn(true));
++  }
++
++  /// Android 的「还回屏幕」—— 与 [_engageAndroid] 严格对称。
++  ///
++  /// 两步顺序不能反：先把系统栏还回来，用户才有地方点返回 / 回桌面；
++  /// 屏幕常亮必须关掉，**只开不关会一直吃电**，而且用户完全查不到是谁干的。
++  ///
++  /// 每一步单独兜异常，跟桌面端 [release] 是同一个道理：
++  /// 前一步失败绝不能连累后一步。
++  Future<void> _releaseAndroid() async {
++    await _attempt(
++      '还原系统栏',
++      () => SystemChrome.setEnabledSystemUIMode(
++        SystemUiMode.manual,
++        overlays: SystemUiOverlay.values,
++      ),
++    );
++    await _attempt('关闭屏幕常亮', () => AndroidPlatform.setKeepScreenOn(false));
++  }
++
+   /// 等窗口尺寸变化真正传到 Flutter 引擎、并完成重排。
+   ///
+   /// 用「延迟 + 等帧」组合而不是裸 sleep：帧画完就立刻返回，不用白等。
+diff --git a/lib/theme/app_colors.dart b/lib/theme/app_colors.dart
+index 45ee00e..369d7d5 100644
+--- a/lib/theme/app_colors.dart
++++ b/lib/theme/app_colors.dart
+@@ -64,6 +64,12 @@ class AppColors {
+   /// 轻度提醒 —— 主色系的青蓝
+   static const Color info = Color(0xFF2E8BC0);
+ 
++  /// 「已就位」—— 权限检查清单上那个绿勾
++  ///
++  /// 挑的是明度居中的一支绿：浅色底（#FFFFFF）上对比度 3.9:1、
++  /// 深色底（#141414）上 5.3:1，两边都立得住，不用分两套。
++  static const Color ok = Color(0xFF2E9E5B);
++
+   // ── 全屏提醒（中 / 重度）─────────────────────────────────
+   /// 中 / 重度提醒铺满屏幕的那层背景 —— **Windows 蓝屏那种蓝**。
+   ///
+diff --git a/lib/widgets/reminder_overlay.dart b/lib/widgets/reminder_overlay.dart
+index 696eb2d..e3b5840 100644
+--- a/lib/widgets/reminder_overlay.dart
++++ b/lib/widgets/reminder_overlay.dart
+@@ -14,26 +14,33 @@ import '../utils/eye_log.dart';
+ ///
+ /// | 强度 | 表现 | 实现方式 | 会不会挡住别的软件 |
+ /// |---|---|---|---|
+-/// | 轻度 | **Windows 系统通知**（右下角吐司，自动收进通知中心）| [NotificationService] | **不会**，也不抢焦点 |
+-/// | 中度 | 最大化 + 置顶 + 可关弹窗 | 先 [WindowPresenter.engage] 抢占屏幕，再弹覆盖层 | 会（留一条任务栏），持续 1 分钟 |
+-/// | 重度 | 全屏接管 + 不可关弹窗 | 同上，但 App 内没有任何关闭入口 | 会（连任务栏一起盖），持续 1 分钟 |
++/// | 轻度 | **系统通知**（Windows 右下角吐司 / Android 通知栏横幅）| [NotificationService] | **不会**，也不抢焦点 |
++/// | 中度 | 抢占屏幕 + 可关弹窗 | 先 [WindowPresenter.engage] 抢屏，再弹覆盖层 | 会，持续 1 分钟 |
++/// | 重度 | 抢占屏幕 + 不可关弹窗 | 同上，但 App 内没有任何关闭入口 | 会，持续 1 分钟 |
+ ///
+-/// 中 / 重度「抢占屏幕」的具体形态**由强度固定决定**，不再是一项设置 ——
+-/// 见 [TakeoverMode.forStrength]：中度走最稳的「最大化 + 置顶」，
+-/// 重度走最彻底的「全屏接管」。
++/// 「抢屏」在桌面端是「最大化 + 置顶」/「真全屏」，在 Android 上是
++/// 「隐藏系统栏的沉浸式全屏 + 屏幕常亮」—— 同一件事的两种落地方式。
+ ///
+ /// 三级都持续 [seconds] 秒（默认 60）。
+ ///
++/// [soundEnabled] 决定提醒要不要发出声音（Android 上顺带震动）。
++/// 默认 `false` —— 按 Q7，默认是纯视觉提醒。
++///
+ /// 返回的 Future 在**提醒真正结束**时完成 —— 调用方据此决定何时开下一轮，
+ /// 这样「提醒的 1 分钟不计入下一轮」（Q2）对三级强度都成立。
+ Future<void> showReminder(
+   BuildContext context, {
+   required ReminderStrength strength,
+   int seconds = 60,
++  bool soundEnabled = false,
+ }) {
+   switch (strength) {
+     case ReminderStrength.light:
+-      return _showSystemNotification(context: context, seconds: seconds);
++      return _showSystemNotification(
++        context: context,
++        seconds: seconds,
++        soundEnabled: soundEnabled,
++      );
+     case ReminderStrength.medium:
+     case ReminderStrength.heavy:
+       return _showTakingOverReminder(
+@@ -46,18 +53,23 @@ Future<void> showReminder(
+ 
+ /// 轻度：系统通知
+ ///
+-/// 发一条 Windows 通知中心的吐司通知 —— 应用窗口一动不动，
+-/// 用户切到任何软件都不受影响。这正是「轻度 = 通知」该有的样子。
++/// 发一条系统通知 —— 桌面端是右下角吐司、Android 是通知栏横幅，
++/// 应用窗口一动不动，用户切到任何软件都不受影响。
++/// 这正是「轻度 = 通知」该有的样子。
+ ///
+-/// 万一这条路过不去（系统关闭了通知 / 平台不支持），退回应用内顶部横幅：
+-/// 那条横幅同样不抢焦点、不阻塞操作，只是用户切走后就看不到了。
++/// 万一这条路过不去（系统关闭了通知 / 用户没给通知权限 / 平台不支持），
++/// 退回应用内顶部横幅：那条横幅同样不抢焦点、不阻塞操作，
++/// 只是用户切走后就看不到了。
+ Future<void> _showSystemNotification({
+   required BuildContext context,
+   required int seconds,
++  required bool soundEnabled,
+ }) async {
+   final delivered = await NotificationService.instance.show(
+     title: '该让眼睛歇一下了',
+     body: '已经连续用眼一段时间 · 抬头看看远处，放松 1 分钟',
++    // Q7：默认纯视觉。开关打开后才走「有声音 + 有震动」那条通知渠道
++    silent: !soundEnabled,
+   );
+ 
+   if (!delivered) {
+@@ -71,11 +83,22 @@ Future<void> _showSystemNotification({
+ 
+ /// 中 / 重度：抢占屏幕的提醒
+ ///
+-/// 关键差别 —— 先把 eye眼 的窗口撑大并置顶，弹窗才真的盖得住用户
+-/// 正在用的软件；提醒结束后再把窗口原样还回去（见 [WindowPresenter]）。
++/// 关键差别 —— 先让 eye眼 占住整块屏幕（见 [WindowPresenter]），
++/// 弹窗才真的盖得住用户正在用的软件；提醒结束后再原样还回去。
++///
++/// 两个平台「占住屏幕」的方式不同，但对调用方是同一件事：
++///
++///   - **桌面端**：把窗口撑大并置顶。撑成什么样由强度决定
++///     （[TakeoverMode.forStrength]）—— 中度「最大化 + 置顶」，
++///     重度「真全屏」。
++///   - **Android**：进入沉浸式全屏（藏掉状态栏与导航栏）并让屏幕常亮。
++///     手机上不存在「两种力度」，但「提醒界面在，它就是全屏的」这件事
++///     天然成立，不用跟别的窗口抢层级。
+ ///
+-/// 撑成什么样由强度决定（[TakeoverMode.forStrength]）：中度最大化 + 置顶，
+-/// 重度真全屏。
++/// ⚠️ 要注意 Android 上**这一层只管「进了前台之后怎么显示」**。
++/// 「App 在后台时怎么把界面弄回前台」是另一件事，必须走系统允许的
++/// 全屏 Intent 通知，在 `HomePage._fireReminder` 里做 ——
++/// 后台应用直接 `startActivity` 会被系统拦掉，而且不报错。
+ Future<void> _showTakingOverReminder(
+   BuildContext context, {
+   required ReminderStrength strength,
+-- 
+2.55.0.windows.3
+

@@ -1,0 +1,19 @@
+# ==== 构建产物与大文件：不进版本库 ====
+04-构建产物/
+
+# ==== Flutter / Android 构建与缓存 ====
+03-代码/完整源码/.dart_tool/
+03-代码/完整源码/build/
+03-代码/完整源码/.flutter-plugins-dependencies
+03-代码/完整源码/android/.gradle/
+03-代码/完整源码/android/build/
+03-代码/完整源码/android/app/.cxx/
+03-代码/完整源码/windows/flutter/ephemeral/
+
+# ==== 系统与编辑器杂物 ====
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp

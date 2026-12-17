@@ -1,0 +1,9 @@
+ android/app/src/main/AndroidManifest.xml           |  30 ++++-
+ .../main/kotlin/com/eyeeye/eye/AndroidBridge.kt    | 121 ++++++++++++++++++++-
+ .../kotlin/com/eyeeye/eye/NotificationBridge.kt    |  16 ++-
+ lib/pages/home_page.dart                           |  53 +++++----
+ lib/pages/settings_page.dart                       |  36 +++++-
+ lib/pages/start_page.dart                          |  38 +++++++
+ lib/services/android_platform.dart                 |  37 ++++++-
+ lib/services/app_runtime.dart                      |  10 +-
+ 8 files changed, 288 insertions(+), 53 deletions(-)

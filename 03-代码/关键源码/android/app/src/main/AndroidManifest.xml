@@ -1,0 +1,149 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- ══════════════════════════════════════════════════════════
+         eye眼 · Android 权限清单
+         ══════════════════════════════════════════════════════════
+
+         一条一条说清楚为什么要，省得日后再回来猜：
+
+         · POST_NOTIFICATIONS
+             轻度提醒就是一条系统通知。Android 13（API 33）起发通知要
+             运行时授权，没这条权限通知会被系统**静默丢弃**（不报错）。
+             对应 Dart 侧 NotificationService 的 Android 分支。
+
+         · VIBRATE / WAKE_LOCK
+             震动提醒 + 重度提醒时把屏幕点亮。WAKE_LOCK 只用于
+             「提醒期间别让屏幕睡过去」，用完立刻释放。
+
+         · USE_FULL_SCREEN_INTENT
+             **只负责锁屏 / 熄屏**时把界面拉起来。Android 13 起，屏幕亮着
+             且用户正在用别的 App 时，系统会把全屏通知降成一条横幅，
+             不会启动那个 Intent。Android 14（API 34）起普通应用还要
+             用户在设置里单独放行，见 AndroidBridge。
+
+         · SYSTEM_ALERT_WINDOW
+             「显示在其他应用上层」。用户授予之后，系统允许本应用在后台
+             startActivity，把正在用别的 App 的界面盖住。这是亮屏时中 /
+             重度提醒能顶到最前面的那条路。没有运行时弹窗，只能跳设置页
+             让用户自己开。国产 ROM 往往还有一个单独的「后台弹出界面」，
+             那个查不到，设置页只给入口。
+
+         · REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+             申请加入「电池优化白名单」。不加的话，国产 ROM 会在息屏后
+             把进程冻起来 —— 计时原地停住，早上醒来也不会提醒。
+
+         · RECEIVE_BOOT_COMPLETED
+             开机自启（Android 上叫「自启动」）。⚠️ 国产 ROM 还要用户在
+             系统设置里手动放行，App 自己说了不算。
+
+         · FOREGROUND_SERVICE + FOREGROUND_SERVICE_SPECIAL_USE
+             通知栏那条常驻的「还剩 XX:XX」。
+             Android 9（API 28）起，App 想常驻后台就必须走前台服务；
+             Android 14（API 34）起还要求按用途分类并单独声明权限。
+             本应用既不是导航也不是通话，只能用兜底的 specialUse ——
+             所以下面 <service> 里必须用 <property> 说明用途，
+             否则 Android 14+ 起服务会直接起不来。
+             ⚠️ 这两个都是**安装期权限**（normal），不会弹窗打扰用户。
+
+         · SCHEDULE_EXACT_ALARM：**故意不要**。
+             本应用用「时间戳差值」计时，不需要系统级精确闹钟。
+             多要一个高危权限只会让用户多一层犹豫。
+         ══════════════════════════════════════════════════════════ -->
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <application
+        android:label="eye眼"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Specifies an Android theme to apply to this Activity as soon as
+                 the Android process has started. This theme is visible to the user
+                 while the Flutter UI initializes. After that, this theme continues
+                 to determine the Window background behind the Flutter UI. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+        <!-- ══════════════════════════════════════════════════════
+             常驻通知的前台服务（见 EyeForegroundService.kt）
+             ══════════════════════════════════════════════════════
+
+             android:stopWithTask="false"
+                 用户从「最近任务」把 eye眼 划掉时**不要**顺手把服务也停了。
+                 服务活着，进程就不会被立刻回收，计时得以继续 ——
+                 用户划掉的多半只是那个界面，不是「不想被提醒了」。
+
+             foregroundServiceType="specialUse"
+                 Android 14（API 34）起，每个前台服务都必须归到一类，
+                 而且**必须**和清单里的权限声明对得上（FOREGROUND_SERVICE_
+                 SPECIAL_USE）。归错类会直接起不来。
+                 这个应用既不是导航、通话，也不是数据同步，只能用兜底类。
+
+             <property> 里的说明是 Android 14 起**强制要求**的：
+                 系统（以及 Google Play 审核）要知道这个 specialUse
+                 到底特殊在哪儿。缺了它，API 34+ 上 startForeground 会抛
+                 MissingForegroundServiceTypeException。 -->
+        <service
+            android:name=".EyeForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Break reminder timer. Counts bright-screen usage in the background and keeps a persistent low-importance notification showing the countdown to the next rest, so the OS does not freeze the timer while the user works in other apps." />
+        </service>
+        <!-- Don't delete the meta-data below.
+             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility and
+         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+
+         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Android 11 起不声明就 resolve 不到别的应用的页面。
+             自启动 / 后台弹出界面要挨个试各家 ROM 的组件，缺了这些查询会全部落空。 -->
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.oplus.safecenter" />
+        <package android:name="com.oppo.safe" />
+        <package android:name="com.vivo.permissionmanager" />
+        <package android:name="com.iqoo.secure" />
+        <package android:name="com.samsung.android.lool" />
+        <package android:name="com.meizu.safe" />
+        <package android:name="com.lenovo.security" />
+        <package android:name="com.asus.mobilemanager" />
+    </queries>
+</manifest>

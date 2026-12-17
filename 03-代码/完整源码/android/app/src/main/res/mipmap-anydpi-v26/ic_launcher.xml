@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    eye眼 · 自适应图标（Android 8.0 / API 26 起）
+
+    没有这个文件的话，Android 8+ 会把传统图标（mipmap-*/ic_launcher.png）
+    缩小塞进一个白底圆圈里 —— 图标看着又小又脏，周围一圈白边。
+
+    有了它，系统会：
+      · 按各家启动器的形状（圆形、方形、水滴……）自己裁切背景
+      · 让前景做一点点视差移动（滑动桌面时图标有立体感）
+      · 允许用户套用系统的「主题图标」配色
+
+    所以前景（ic_launcher_foreground.png）必须画在中间约 61% 的安全区里，
+    画满了会被裁掉 —— 生成脚本里前景宽度只占 50%，就是为了这个。
+
+    ⚠️ 想改图标样式的，改 D:\dev\make_android_icons.py 再跑一遍，
+    别直接改 PNG（那 10 个文件是脚本生成的产物）。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

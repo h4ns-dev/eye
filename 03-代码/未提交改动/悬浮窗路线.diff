@@ -1,0 +1,559 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 1b4e108..851b81f 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -16,11 +16,17 @@
+              「提醒期间别让屏幕睡过去」，用完立刻释放。
+ 
+          · USE_FULL_SCREEN_INTENT
+-             App 在后台（用户正在刷别的软件）时，**唯一**官方允许的
+-             「把界面强行拉到前台」的方式。少了它，中/重度提醒就只能在
+-             用户主动切回 eye眼时才能看到 —— 等于没有强制力。
+-             ⚠️ Android 14（API 34）起系统默认只给闹钟 / 通话类应用，
+-             普通应用需要用户在设置里单独放行，见 AndroidBridge。
++             **只负责锁屏 / 熄屏**时把界面拉起来。Android 13 起，屏幕亮着
++             且用户正在用别的 App 时，系统会把全屏通知降成一条横幅，
++             不会启动那个 Intent。Android 14（API 34）起普通应用还要
++             用户在设置里单独放行，见 AndroidBridge。
++
++         · SYSTEM_ALERT_WINDOW
++             「显示在其他应用上层」。用户授予之后，系统允许本应用在后台
++             startActivity，把正在用别的 App 的界面盖住。这是亮屏时中 /
++             重度提醒能顶到最前面的那条路。没有运行时弹窗，只能跳设置页
++             让用户自己开。国产 ROM 往往还有一个单独的「后台弹出界面」，
++             那个查不到，设置页只给入口。
+ 
+          · REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+              申请加入「电池优化白名单」。不加的话，国产 ROM 会在息屏后
+@@ -48,6 +54,7 @@
+     <uses-permission android:name="android.permission.VIBRATE" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
++    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+@@ -125,5 +132,18 @@
+             <action android:name="android.intent.action.PROCESS_TEXT"/>
+             <data android:mimeType="text/plain"/>
+         </intent>
++        <!-- Android 11 起不声明就 resolve 不到别的应用的页面。
++             自启动 / 后台弹出界面要挨个试各家 ROM 的组件，缺了这些查询会全部落空。 -->
++        <package android:name="com.miui.securitycenter" />
++        <package android:name="com.huawei.systemmanager" />
++        <package android:name="com.coloros.safecenter" />
++        <package android:name="com.oplus.safecenter" />
++        <package android:name="com.oppo.safe" />
++        <package android:name="com.vivo.permissionmanager" />
++        <package android:name="com.iqoo.secure" />
++        <package android:name="com.samsung.android.lool" />
++        <package android:name="com.meizu.safe" />
++        <package android:name="com.lenovo.security" />
++        <package android:name="com.asus.mobilemanager" />
+     </queries>
+ </manifest>
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt b/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
+index 6d0c3c4..03e4b23 100644
+--- a/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/AndroidBridge.kt
+@@ -77,6 +77,15 @@ object AndroidBridge {
+                     "openFullScreenIntentSettings" ->
+                         result.success(open(ctx, fullScreenIntentIntent(ctx)))
+ 
++                    "openOverlaySettings" ->
++                        result.success(open(ctx, overlaySettingsIntent(ctx)))
++
++                    "openBackgroundPopupSettings" ->
++                        result.success(open(ctx, backgroundPopupIntent(ctx)))
++
++                    "bringToFront" ->
++                        result.success(bringToFront(ctx))
++
+                     "openAutoStartSettings" ->
+                         result.success(open(ctx, autoStartIntent(ctx)))
+ 
+@@ -123,19 +132,28 @@ object AndroidBridge {
+         //    （已经在白名单里 = true），直觉上容易搞反
+         val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+ 
+-        // ④ 全屏 Intent 是否被系统放行 —— Android 14 起普通应用默认不给，
+-        //    没过这一关，App 在后台时重度提醒就只能退化成一条普通横幅
++        // ④ 全屏 Intent 是否被系统放行 —— Android 14 起普通应用默认不给。
++        //    这条只在锁屏 / 熄屏时真的能拉起界面。
+         val fullScreenIntentOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+             nm?.canUseFullScreenIntent() ?: false
+         } else {
+             true
+         }
+ 
++        // ⑤ 「显示在其他应用上层」。授予后，后台 startActivity 才不被静默丢掉。
++        //    API 23 以下没有这道开关，视为已允许。
++        val canDrawOverlays = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
++            Settings.canDrawOverlays(context)
++        } else {
++            true
++        }
++
+         return mapOf(
+             "notificationsEnabled" to notificationsEnabled,
+             "notificationPermission" to notificationPermission,
+             "batteryUnrestricted" to batteryUnrestricted,
+             "fullScreenIntent" to fullScreenIntentOk,
++            "canDrawOverlays" to canDrawOverlays,
+         )
+     }
+ 
+@@ -215,6 +233,105 @@ object AndroidBridge {
+             null
+         }
+ 
++    /**
++     * 「显示在其他应用上层」。
++     *
++     * 没有运行时弹窗，只能把用户送到系统这页自己开。
++     * data 带上本包名，多数系统会直接定位到 eye眼 这一行。
++     */
++    private fun overlaySettingsIntent(context: Context): Intent =
++        Intent(
++            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
++            Uri.parse("package:${context.packageName}"),
++        )
++
++    /**
++     * 亮屏、人正在用别的 App 时，把 eye眼 拉到最前面。
++     *
++     * 没有悬浮窗权限时**直接返回 false**，不去发那次会被系统静默丢掉的
++     * startActivity —— 丢了还不报错，调用方会误以为已经拉起来了。
++     *
++     * 返回 true 只表示「这次调用发出去了」，不表示界面已经在最前面。
++     * 国产 ROM 还可能另有「后台弹出界面」开关，那一项挡住时这里仍然返回 true，
++     * 界面却不上来。调用方用「是否回到前台」来确认，不要只看这个返回值。
++     */
++    private fun bringToFront(context: Context): Boolean {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
++            !Settings.canDrawOverlays(context)
++        ) {
++            return false
++        }
++        return try {
++            val intent = Intent(context, MainActivity::class.java).apply {
++                addFlags(
++                    Intent.FLAG_ACTIVITY_NEW_TASK or
++                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
++                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
++                )
++            }
++            context.applicationContext.startActivity(intent)
++            true
++        } catch (e: Exception) {
++            false
++        }
++    }
++
++    /**
++     * 「后台弹出界面」。各家 ROM 的页面，状态查不到。
++     *
++     * 悬浮窗开了仍可能被这一项拦住。依次试小米 / vivo / OPPO，
++     * 都不认识就退回本应用详情页。
++     */
++    private fun backgroundPopupIntent(context: Context): Intent {
++        val pkg = context.packageName
++        val candidates = listOf(
++            // 小米 / 红米：应用权限页里有「后台弹出界面」
++            Intent("miui.intent.action.APP_PERM_EDITOR").apply {
++                component = ComponentName(
++                    "com.miui.securitycenter",
++                    "com.miui.permcenter.permissions.PermissionsEditorActivity",
++                )
++                putExtra("extra_pkgname", pkg)
++            },
++            // vivo / iQOO
++            Intent().apply {
++                component = ComponentName(
++                    "com.vivo.permissionmanager",
++                    "com.vivo.permissionmanager.activity.SoftPermissionDetailActivity",
++                )
++                putExtra("packagename", pkg)
++            },
++            // OPPO / 一加 / realme（ColorOS）
++            Intent().apply {
++                component = ComponentName(
++                    "com.coloros.safecenter",
++                    "com.coloros.safecenter.permission.PermissionAppAllPermissionActivity",
++                )
++                putExtra("packageName", pkg)
++            },
++            // ColorOS 新包名
++            Intent().apply {
++                component = ComponentName(
++                    "com.oplus.safecenter",
++                    "com.oplus.safecenter.permission.PermissionAppAllPermissionActivity",
++                )
++                putExtra("packageName", pkg)
++            },
++        )
++
++        for (intent in candidates) {
++            try {
++                if (context.packageManager.resolveActivity(intent, 0) != null) {
++                    return intent
++                }
++            } catch (e: Exception) {
++                // 继续试下一个
++            }
++        }
++
++        return appDetailsIntent(context)
++    }
++
+     /**
+      * 自启动管理页。
+      *
+diff --git a/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt b/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
+index 8f26eea..5168198 100644
+--- a/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
++++ b/android/app/src/main/kotlin/com/eyeeye/eye/NotificationBridge.kt
+@@ -39,17 +39,15 @@ import io.flutter.plugin.common.MethodChannel
+  * 两条都是 `IMPORTANCE_HIGH`，保证能弹出横幅（`IMPORTANCE_DEFAULT` 只在
+  * 通知栏静默堆着，起不到提醒作用）。
+  *
+- * ## 全屏 Intent —— App 在后台时唯一的「强行拉起」手段
++ * ## 全屏 Intent —— 只负责锁屏 / 熄屏
+  *
+- * 用户正在刷别的软件时，Android **禁止**后台应用直接 `startActivity`
+- * （Android 10 起的后台启动限制）。官方留的正门只有一条：
+- * 高优先级通知 + `setFullScreenIntent()`。系统会在合适的时机
+- * 把 `MainActivity` 拉到前台 —— 中 / 重度提醒的强制力全靠它。
++ * Android 13 起，屏幕亮着且用户正在使用设备时，`setFullScreenIntent`
++ * 只显示横幅，不启动界面。亮屏时把 eye眼 拉到别的 App 前面，走的是
++ * 悬浮窗权限豁免（见 [AndroidBridge.bringToFront]），不走这里。
+  *
+- * ⚠️ Android 14（API 34）起，普通应用默认**不被授予**
+- * `USE_FULL_SCREEN_INTENT`，需要用户去系统设置里单独放行。没放行时
+- * 系统会静默降级成普通横幅（不报错），所以 [AndroidBridge] 里提供了
+- * 状态查询，由设置页去引导用户。
++ * 这条仍然要留：锁屏或熄屏时，系统会用它把界面拉起来。
++ * Android 14（API 34）起普通应用默认不被授予 `USE_FULL_SCREEN_INTENT`，
++ * 没放行时静默降级成普通横幅（不报错）。设置页单独引导这一项。
+  */
+ object NotificationBridge {
+ 
+diff --git a/lib/pages/home_page.dart b/lib/pages/home_page.dart
+index 9d08d21..89dd5f3 100644
+--- a/lib/pages/home_page.dart
++++ b/lib/pages/home_page.dart
+@@ -3,8 +3,10 @@ import 'dart:io';
+ import 'package:flutter/material.dart';
+ 
+ import '../models/reminder_strength.dart';
++import '../services/android_platform.dart';
+ import '../services/app_runtime.dart';
+ import '../services/notification_service.dart';
++import '../services/screen_state_service.dart';
+ import '../services/settings_controller.dart';
+ import '../services/timer_controller.dart';
+ import '../utils/duration_format.dart';
+@@ -115,38 +117,45 @@ class _HomePageState extends State<HomePage> {
+ 
+     // ── Android：提醒之前，先把界面弄回前台 ──
+     //
+-    // 用户正在刷别的软件时，Android **不允许**后台应用自己把界面顶上来
+-    // （Android 10 起的后台启动限制，而且被拦下来是不报错的，非常难查）。
+-    // 唯一被系统允许的正门是「高优先级通知 + 全屏 Intent」：
+-    // 发一条带 fullScreenIntent 的通知，系统会在合适时机把 MainActivity
+-    // 拉到前台来。
++    // 两条路，别混：
+     //
+-    // ⚠️ 这一步**只对中 / 重度做**。轻度的定义就是「不打断」，
+-    // 给一条通知横幅就够了，不该把用户从手头的事里拽出来。
++    // 1. 亮屏、人正在用别的 App：全屏通知从 Android 13 起只剩横幅，
++    //    不会启动界面。用户授予「显示在其他应用上层」之后，
++    //    `bringToFront` 走的是这条豁免，直接把 MainActivity 拉上来。
++    // 2. 屏幕关着，或没给悬浮窗：发全屏通知。锁屏 / 熄屏时它能把界面
++    //    拉起来；亮屏又没悬浮窗时，则只剩一条横幅。
++    //    屏幕关着时不要改走 bringToFront —— 那条拉不起锁屏界面。
+     //
+-    // 桌面端完全不需要这一段：窗口一直在，`WindowPresenter.engage()`
+-    // 一句「置顶 + 撑大」就解决。
++    // 这一步只对中 / 重度做。轻度的定义就是不打断，给一条通知就够。
++    // 桌面端窗口一直在，`WindowPresenter.engage()` 一句置顶就解决。
+     if (Platform.isAndroid &&
+         !AppRuntime.isForeground &&
+         s.strength != ReminderStrength.light) {
+-      await NotificationService.instance.show(
+-        title: '该休息一下了',
+-        body: '${s.strength.label}提醒 · 点一下回到 eye眼',
+-        silent: !s.alertWithSound,
+-        fullScreen: true,
+-      );
++      final brought = ScreenStateService.instance.isOn &&
++          await AndroidPlatform.bringToFront();
++      if (brought) {
++        eyeLog('已请求把 eye眼 拉到前台（悬浮窗已授予）');
++      } else {
++        eyeLog('悬浮窗未授予，改走全屏通知');
++        await NotificationService.instance.show(
++          title: '该休息一下了',
++          body: '${s.strength.label}提醒 · 点一下回到 eye眼',
++          silent: !s.alertWithSound,
++          fullScreen: true,
++        );
++      }
+ 
+-      // 等系统真把界面拉起来，再开始那 1 分钟倒计时。
++      // 等界面真的回到前台，再开始那 1 分钟倒计时。
+       //
+-      // 不等的话，提醒会在**后台**就开始走秒 —— 用户切回来时可能只剩
+-      // 十几秒，甚至已经结束了，等于白提醒一轮。拉不起来（大概率是没给
+-      // 「全屏通知」权限）会在这里超时，那也没关系：照常提醒，
+-      // 用户至少看到了通知横幅。
++      // 不等的话，提醒会在后台就开始走秒 —— 用户切回来时可能只剩
++      // 十几秒，甚至已经结束了。拉不起来（没给悬浮窗，或国产 ROM 的
++      // 「后台弹出界面」还关着）会在这里超时：照常提醒，用户至少
++      // 看到了通知横幅，切回来也能看到这一轮。
+       final back = await AppRuntime.waitForForeground();
+       eyeLog(
+         back
+-            ? '全屏通知已把 eye眼 拉回前台，开始提醒'
+-            : '等待回到前台超时（多半是没给「全屏通知」权限），照常提醒',
++            ? 'eye眼 已回到前台，开始提醒'
++            : '等待回到前台超时，照常提醒',
+       );
+       if (!mounted) {
+         _reminderShowing = false;
+diff --git a/lib/pages/settings_page.dart b/lib/pages/settings_page.dart
+index d234f33..974d59e 100644
+--- a/lib/pages/settings_page.dart
++++ b/lib/pages/settings_page.dart
+@@ -628,7 +628,7 @@ class _AndroidSystemSectionState extends State<_AndroidSystemSection>
+     return SectionCard(
+       title: '后台运行与提醒权限',
+       subtitle: status.allGood
+-          ? '四项都没问题 —— 提醒在最严格的情况下也能弹出来'
++          ? '能查到的几项都已就位。亮屏盖住别的软件靠悬浮窗，锁屏拉起靠全屏通知'
+           : '还有 ${status.pendingCount} 项没就位。这几项都是系统的开关，'
+               'App 自己改不了，得您手动去点一下',
+       child: Column(
+@@ -663,18 +663,42 @@ class _AndroidSystemSectionState extends State<_AndroidSystemSection>
+           ),
+           _divider(context),
+ 
+-          // ③ 全屏通知 —— 没有它，App 在后台时提醒压不上来
++          // ③ 悬浮窗 —— 亮屏、正在用别的 App 时把界面拉上来
++          _PermissionRow(
++            title: '显示在其他应用上层',
++            description: '亮屏、正在用别的 App 时，靠它把提醒盖上来。'
++                '没开的话，时间到了只会出一条通知，点一下才能回来。',
++            ok: status.canDrawOverlays,
++            actionLabel: '去开启',
++            onAction: () => _go(AndroidPlatform.openOverlaySettings),
++          ),
++          _divider(context),
++
++          // ④ 全屏通知 —— 只在锁屏 / 熄屏时拉起界面
+           _PermissionRow(
+             title: '全屏通知',
+-            description: '有它才能在您刷别的软件时，把提醒界面顶到最前面。'
+-                'Android 14 起系统默认不给普通应用，需要单独放行。',
++            description: '只在锁屏或熄屏时把提醒界面拉起来。'
++                '屏幕亮着、正在用别的 App 时，系统不会靠这一项把界面顶上来。'
++                'Android 14 起需要单独放行。',
+             ok: status.fullScreenIntent,
+             actionLabel: '去放行',
+             onAction: () => _go(AndroidPlatform.openFullScreenIntentSettings),
+           ),
+           _divider(context),
+ 
+-          // ④ 自启动 —— 状态查不到，只能给个入口
++          // ⑤ 后台弹出界面 —— 国产 ROM 另有开关，状态查不到
++          _PermissionRow(
++            title: '后台弹出界面',
++            description: '部分手机把这项和悬浮窗拆开。悬浮窗开了，'
++                '时间到了仍可能被它拦住。各家系统都不开放查询，'
++                '所以这里只能给个入口。',
++            ok: null,
++            actionLabel: '去设置',
++            onAction: () => _go(AndroidPlatform.openBackgroundPopupSettings),
++          ),
++          _divider(context),
++
++          // ⑥ 自启动 —— 状态查不到，只能给个入口
+           _PermissionRow(
+             title: '开机自动启动',
+             description: '想让 eye眼 开机后自己跑起来就开它。'
+@@ -696,7 +720,7 @@ class _AndroidSystemSectionState extends State<_AndroidSystemSection>
+ ///
+ ///   - `true`  已就位，右侧标一个「已就位」
+ ///   - `false` 需要用户处理，橙叹号 + 按钮
+-///   - `null`  **查不到**（比如各家 ROM 的自启动状态），灰问号 + 按钮。
++///   - `null`  **查不到**（比如各家 ROM 的自启动、后台弹出界面），灰问号 + 按钮。
+ ///     老实说「我不知道」比假装「已开启」强 —— 假装开启会让用户
+ ///     以为万事俱备，实际上一声不吭。
+ class _PermissionRow extends StatelessWidget {
+diff --git a/lib/pages/start_page.dart b/lib/pages/start_page.dart
+index e2186cc..09a1db7 100644
+--- a/lib/pages/start_page.dart
++++ b/lib/pages/start_page.dart
+@@ -1,8 +1,11 @@
++import 'dart:io';
++
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ 
+ import '../models/app_settings.dart';
+ import '../models/reminder_strength.dart';
++import '../services/android_platform.dart';
+ import '../services/settings_controller.dart';
+ import '../services/timer_controller.dart';
+ import '../utils/duration_format.dart';
+@@ -137,6 +140,41 @@ class _StartPageState extends State<StartPage> {
+     await widget.settings.setStrength(_strength);
+     if (!mounted) return;
+ 
++    // 中 / 重度要在用别的 App 时盖上来，靠的是「显示在其他应用上层」。
++    // 没开就说一声，并给过去开的按钮。不拦住开始 —— 没开时到点仍退回通知横幅。
++    if (Platform.isAndroid && _strength != ReminderStrength.light) {
++      final status = await AndroidPlatform.getStatus();
++      if (!mounted) return;
++      if (status != null && !status.canDrawOverlays) {
++        final open = await showDialog<bool>(
++          context: context,
++          builder: (ctx) => AlertDialog(
++            title: const Text('还不能从别的软件上面弹出来'),
++            content: const Text(
++              '中度和重度提醒要盖住你正在用的软件，需要先打开'
++              '「显示在其他应用上层」。\n\n'
++              '现在不打开也可以开始计时，时间到了只会出一条通知。',
++            ),
++            actions: <Widget>[
++              TextButton(
++                onPressed: () => Navigator.of(ctx).pop(false),
++                child: const Text('先开始'),
++              ),
++              FilledButton(
++                onPressed: () => Navigator.of(ctx).pop(true),
++                child: const Text('去开启'),
++              ),
++            ],
++          ),
++        );
++        if (!mounted) return;
++        if (open == true) {
++          await AndroidPlatform.openOverlaySettings();
++        }
++      }
++    }
++    if (!mounted) return;
++
+     widget.timer.startWith(minutes: value);
+   }
+ 
+diff --git a/lib/services/android_platform.dart b/lib/services/android_platform.dart
+index d716f51..3073a8e 100644
+--- a/lib/services/android_platform.dart
++++ b/lib/services/android_platform.dart
+@@ -17,6 +17,7 @@ class AndroidSystemStatus {
+     required this.notificationPermission,
+     required this.batteryUnrestricted,
+     required this.fullScreenIntent,
++    required this.canDrawOverlays,
+   });
+ 
+   /// 通知**总开关**（系统设置里 eye眼的通知有没有被整个关掉）
+@@ -33,22 +34,34 @@ class AndroidSystemStatus {
+ 
+   /// 系统允许本应用使用「全屏通知」。
+   ///
+-  /// Android 14（API 34）起这一项默认对普通应用**关闭**，要用户手动开。
+-  /// 没过这一关，App 在后台时中 / 重度提醒就被迫降级成一条普通横幅。
++  /// Android 14（API 34）起这一项默认对普通应用关闭，要用户手动开。
++  /// 它只在锁屏或熄屏时把界面拉起来。屏幕亮着、人正在用别的 App 时，
++  /// 系统仍会把它降成横幅。
+   final bool fullScreenIntent;
+ 
++  /// 已授予「显示在其他应用上层」。
++  ///
++  /// 有它，后台才能把 eye眼 拉到正在用的软件前面。没有运行时弹窗，
++  /// 只能跳系统设置让用户自己开。
++  final bool canDrawOverlays;
++
+   /// 通知这条路通不通 —— 轻度提醒能不能弹出来全看它
+   bool get notificationsReady => notificationsEnabled && notificationPermission;
+ 
+-  /// 三项「要用户去设置里点一下」的事：通知、电池、全屏通知
++  /// 四项能查到状态的开关：通知、电池、全屏通知、悬浮窗。
++  /// 自启动和「后台弹出界面」查不到，不进这里。
+   bool get allGood =>
+-      notificationsReady && batteryUnrestricted && fullScreenIntent;
++      notificationsReady &&
++      batteryUnrestricted &&
++      fullScreenIntent &&
++      canDrawOverlays;
+ 
+   /// 还有几项没搞定（用来决定设置页上要不要挂个红点）
+   int get pendingCount => <bool>[
+         notificationsReady,
+         batteryUnrestricted,
+         fullScreenIntent,
++        canDrawOverlays,
+       ].where((ok) => !ok).length;
+ }
+ 
+@@ -101,6 +114,7 @@ class AndroidPlatform {
+         notificationPermission: raw['notificationPermission'] ?? false,
+         batteryUnrestricted: raw['batteryUnrestricted'] ?? false,
+         fullScreenIntent: raw['fullScreenIntent'] ?? false,
++        canDrawOverlays: raw['canDrawOverlays'] ?? false,
+       );
+     } on MissingPluginException {
+       eyeLog('Android 平台通道不可用（原生桥没编进来？）');
+@@ -132,6 +146,21 @@ class AndroidPlatform {
+   static Future<bool> openFullScreenIntentSettings() =>
+       _invoke('openFullScreenIntentSettings', '打开全屏通知设置');
+ 
++  /// 「显示在其他应用上层」
++  static Future<bool> openOverlaySettings() =>
++      _invoke('openOverlaySettings', '打开悬浮窗设置');
++
++  /// 国产 ROM 的「后台弹出界面」。页面因厂商而异，打不开时返回 false。
++  static Future<bool> openBackgroundPopupSettings() =>
++      _invoke('openBackgroundPopupSettings', '打开后台弹出设置');
++
++  /// 亮屏时把 eye眼 拉到最前面。
++  ///
++  /// 没有悬浮窗权限时返回 false，调用方应改发全屏通知。
++  /// 返回 true 只表示启动请求已发出，界面是否真的到了最前面，
++  /// 用 `AppRuntime.waitForForeground` 确认。
++  static Future<bool> bringToFront() => _invoke('bringToFront', '拉到前台');
++
+   /// 自启动管理页（各家 ROM 的页面都不一样，原生侧会挨个试）
+   static Future<bool> openAutoStartSettings() =>
+       _invoke('openAutoStartSettings', '打开自启动设置');
+diff --git a/lib/services/app_runtime.dart b/lib/services/app_runtime.dart
+index 0b7c242..d93051e 100644
+--- a/lib/services/app_runtime.dart
++++ b/lib/services/app_runtime.dart
+@@ -47,18 +47,18 @@ class AppRuntime {
+   ///
+   /// ```
+   /// 计时到点
+-  ///   → 发一条带全屏 Intent 的通知（系统唯一允许的后台拉起手段）
+-  ///   → 系统把 MainActivity 拉到前台（耗时通常 < 1 秒，但不保证）
++  ///   → 有悬浮窗权限：直接把 MainActivity 拉到前台
++  ///   → 没有：发一条全屏通知（锁屏能拉起，亮屏只剩横幅）
+   ///   → 这里等到「前台」这个事实
+   ///   → 才开始弹那一分钟的提醒界面
+   /// ```
+   ///
+-  /// 少了这一步的话，提醒会**在后台就开始倒计时** —— 用户切回来时
++  /// 少了这一步的话，提醒会在后台就开始倒计时 —— 用户切回来时
+   /// 可能只剩十几秒，甚至已经结束了。
+   ///
+   /// 超时返回 `false` 而不是抛异常：拉不起来是很正常的情况
+-  /// （用户没给全屏 Intent 权限、系统出于省电把启动拦了），
+-  /// 这时照常提醒即可，只是用户得自己切回来才看得见。
++  /// （没给悬浮窗、国产 ROM 的「后台弹出界面」关着、或锁屏那条
++  /// 全屏通知没放行），这时照常提醒即可，只是用户得自己切回来才看得见。
+   static Future<bool> waitForForeground({
+     Duration timeout = const Duration(seconds: 8),
+   }) async {

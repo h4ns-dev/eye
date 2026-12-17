@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    eye眼 · 颜色资源
+
+    ic_launcher_background 是自适应图标的底 —— 那个圆的颜色。
+    取值 #1D69B4，跟 lib/theme/app_colors.dart 里的 primary / scrim
+    是同一个蓝，所以「桌面图标 → 通知 → 全屏提醒」视觉上是一套东西。
+
+    ⚠️ 改这里要顺手看一眼 app_colors.dart，两边别跑偏。
+-->
+<resources>
+    <color name="ic_launcher_background">#1D69B4</color>
+</resources>

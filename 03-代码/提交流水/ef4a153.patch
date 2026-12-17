@@ -1,0 +1,38 @@
+commit ef4a1532e62a9dea37ca66592787251acaaf621d
+Author: eye眼 <eye@localhost>
+Date: 2026-09-20 18:15:39 +0800
+
+阶段 6 续：Android 前台服务常驻通知（通知栏显示剩余时间）
+
+计时开始后通知栏常驻一条「还剩 XX:XX」，停用时撤下，兼作保活
+（带前台服务的进程优先级接近前台应用，被系统冻结/回收的概率明显降低）。
+
+新增：
+- EyeForegroundService.kt  前台服务（specialUse）+ 常驻通知
+- ForegroundBridge.kt      通道 eye/foreground，只有 sync / stop 两个方法
+- lib/services/foreground_service.dart
+      ForegroundStatus.from() 把「此刻该显示什么」算成一枚快照
+      ForegroundService.sync() 按内容判重后推给原生
+
+关键决定：
+- 倒计时用 setUsesChronometer + setChronometerCountDown + setWhen(结束时刻)
+  交给 SystemUI 自己走秒，App 只在文案变化时推一次（约一分钟一次）。
+  配套：Dart 侧判重签名不含 countdownEndMs，正文里的「已亮屏」只到分钟。
+- Android 12+ 禁止后台启动前台服务，所以服务已在跑时走
+  NotificationManager.notify() 更新同一个 ID（notify 不受后台限制）。
+- START_NOT_STICKY：否则重启出来的是没有 Flutter 引擎的空壳，
+  通知栏会永远停在被杀那一刻的时间上。
+- android:stopWithTask="false"：划掉最近任务时不停服务。
+
+四状态文案（护眼中/已暂停/免打扰/该休息了）全部在 Dart 侧判定，
+原生只负责画；Windows 端零改动，isSupported 直接短路。
+
+
+ android/app/src/main/AndroidManifest.xml           |  41 +++
+ .../kotlin/com/eyeeye/eye/EyeForegroundService.kt  | 333 +++++++++++++++++++++
+ .../main/kotlin/com/eyeeye/eye/ForegroundBridge.kt | 100 +++++++
+ .../src/main/kotlin/com/eyeeye/eye/MainActivity.kt |   6 +-
+ lib/app.dart                                       |  31 ++
+ lib/pages/settings_page.dart                       |   9 +-
+ lib/services/foreground_service.dart               | 175 +++++++++++
+ 7 files changed, 691 insertions(+), 4 deletions(-)

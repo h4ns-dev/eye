@@ -1,0 +1,181 @@
+From 04b5c76b036ae3a4cd4a884f3665ef5cec74091f Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?eye=E7=9C=BC?= <eye@localhost>
+Date: Sun, 27 Sep 2026 15:49:11 +0800
+Subject: [PATCH] =?UTF-8?q?=E4=BF=AE=E8=BE=93=E5=85=A5=E6=A1=86=E6=B8=85?=
+ =?UTF-8?q?=E7=A9=BA=E5=90=8E=E7=9A=84=E3=80=8C=E5=81=87=2045=E3=80=8D+=20?=
+ =?UTF-8?q?=E6=A0=A1=E9=AA=8C=E7=BA=A2=E5=AD=97=E7=9C=8B=E4=B8=8D=E8=A7=81?=
+ =?UTF-8?q?=E7=9A=84=E9=97=AE=E9=A2=98?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用户反馈：把时长数字删掉后，框里一直有一个 45。
+
+根因有两层：
+1. 表面是 hintText 写死 '45' —— 清空后浮现的浅灰占位字被读成「值还在」，
+   而用户设置里存的其实是 20 分钟，那个 45 是个假数字。
+2. 真问题：输入框在页面上方、开始按钮在页面最底部，手机点开始的时候
+   键盘弹着、页面已经滚到底，errorText 的红字根本不在视野里 ——
+   用户报的「点了开始没报错」，实际是「报错了但看不见」。
+
+改动（lib/pages/start_page.dart）：
+- hintText 改成「输入分钟数」，不再写死具体数字
+- 空输入单独一支文案「请先填一个提醒间隔」，不再复用 1~600 那句
+- 新增 _revealMinutesField()：校验失败时 Scrollable.ensureVisible
+  把输入框滚进视野；配套加 _scrollController 与 _minutesFieldKey
+- 输入框加红边（enabledBorder / focusedBorder），别只靠下方小字
+- 顺手做输入归一化（parse 后回写，吃掉前导 0）
+---
+ lib/pages/start_page.dart | 90 ++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 83 insertions(+), 7 deletions(-)
+
+diff --git a/lib/pages/start_page.dart b/lib/pages/start_page.dart
+index 6fb9d81..e2186cc 100644
+--- a/lib/pages/start_page.dart
++++ b/lib/pages/start_page.dart
+@@ -37,6 +37,13 @@ class _StartPageState extends State<StartPage> {
+   late ReminderStrength _strength;
+   String? _error;
+ 
++  /// 输入框和「开始」按钮所在的滚动视图 —— 校验失败时要把红字滚进视野。
++  ///
++  /// 没有它的话，输入框在手机键盘弹起时可能被顶到屏幕上方看不见的位置，
++  /// 用户点了「开始」只会觉得「没反应」（详见 [_start] 里的说明）。
++  final ScrollController _scrollController = ScrollController();
++  final GlobalKey _minutesFieldKey = GlobalKey();
++
+   @override
+   void initState() {
+     super.initState();
+@@ -49,10 +56,28 @@ class _StartPageState extends State<StartPage> {
+ 
+   @override
+   void dispose() {
++    _scrollController.dispose();
+     _minutesController.dispose();
+     super.dispose();
+   }
+ 
++  /// 把时长输入框滚到可见位置，并让用户看清红字。
++  ///
++  /// 输入框里没内容时点「开始」→ 走校验失败分支 → 红字出在**输入框上**，
++  /// 但那时用户很可能已经滚到页面底部（「开始」按钮在底部），
++  /// 而且手机上键盘正弹着，其实看不见上面的输入框。
++  /// 不主动滚过去的话，这件事在用户眼里就是「点了没反应」。
++  void _revealMinutesField() {
++    final ctx = _minutesFieldKey.currentContext;
++    if (ctx == null) return;
++    Scrollable.ensureVisible(
++      ctx,
++      duration: const Duration(milliseconds: 220),
++      curve: Curves.easeOutCubic,
++      alignment: 0.4,
++    );
++  }
++
+   Future<void> _openSettings() async {
+     await Navigator.of(context).push(
+       MaterialPageRoute<void>(
+@@ -75,18 +100,38 @@ class _StartPageState extends State<StartPage> {
+     final raw = _minutesController.text.trim();
+     final value = int.tryParse(raw);
+ 
+-    if (value == null ||
+-        value < AppSettings.minMinutes ||
+-        value > AppSettings.maxMinutes) {
+-      setState(() {
+-        _error = '请输入 ${AppSettings.minMinutes} ~ '
+-            '${AppSettings.maxMinutes} 之间的整数分钟数';
++    // ⚠️ 输入框为**空**是单独一支。
++    //
++    // 它和「输了个不合法的数」不是一回事：空输入是用户明确把默认值删掉了、
++    // 还没想好填多少，这时该做的是让他看见输入框、看见提示，
++    // 而不是拿一句「请输入 1 ~ 600 之间的整数分钟数」去糊他一脸
++    // （何况那个提示还贴在底部弹不出来的位置）。
++    final problem = raw.isEmpty
++        ? '请先填一个提醒间隔'
++        : (value == null ||
++              value < AppSettings.minMinutes ||
++              value > AppSettings.maxMinutes)
++        ? '请输入 ${AppSettings.minMinutes} ~ '
++              '${AppSettings.maxMinutes} 之间的整数分钟数'
++        : null;
++
++    if (problem != null) {
++      setState(() => _error = problem);
++      // 让红字真的被看见 —— 这一条空了整段校验才有意义
++      WidgetsBinding.instance.addPostFrameCallback((_) {
++        _revealMinutesField();
+       });
+       return;
+     }
+ 
+     setState(() => _error = null);
+ 
++    // 把输入框归一化成用户真正输入的数字（顺手吃掉前导 0 之类的写法）
++    final normalized = value!.toString();
++    if (_minutesController.text != normalized) {
++      _minutesController.text = normalized;
++    }
++
+     // 记住这一次的选择，下次打开就是它
+     await widget.settings.setDurationMinutes(value);
+     await widget.settings.setStrength(_strength);
+@@ -139,6 +184,7 @@ class _StartPageState extends State<StartPage> {
+             // ── 主体 ──
+             Expanded(
+               child: SingleChildScrollView(
++                controller: _scrollController,
+                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                 child: Center(
+                   child: ConstrainedBox(
+@@ -199,6 +245,7 @@ class _StartPageState extends State<StartPage> {
+                                 children: <Widget>[
+                                   Expanded(
+                                     child: TextField(
++                                      key: _minutesFieldKey,
+                                       controller: _minutesController,
+                                       keyboardType: TextInputType.number,
+                                       inputFormatters: <TextInputFormatter>[
+@@ -216,8 +263,37 @@ class _StartPageState extends State<StartPage> {
+                                       ),
+                                       decoration: InputDecoration(
+                                         suffixText: '分钟',
+-                                        hintText: '45',
++                                        // ⚠️ 这里**不能**写死 '45'。
++                                        //
++                                        // 默认值是设置里存的时长（可能是 20、60…），
++                                        // 写死 45 时用户把内容删空，框里会浮出一个
++                                        // 浅灰的「45」—— 看着就像「值还在」，
++                                        // 而它其实只是占位提示，跟真正会生效的数字无关。
++                                        // 给一句明确是提示语的文案，歧义就没了。
++                                        hintText: '输入分钟数',
+                                         errorText: _error,
++                                        // 校验没通过时给输入框描一圈红边 ——
++                                        // 光靠下面那行小字，手机上容易漏看
++                                        enabledBorder: _error == null
++                                            ? null
++                                            : OutlineInputBorder(
++                                                borderRadius:
++                                                    BorderRadius.circular(10),
++                                                borderSide: BorderSide(
++                                                  color: scheme.error,
++                                                  width: 1.6,
++                                                ),
++                                              ),
++                                        focusedBorder: _error == null
++                                            ? null
++                                            : OutlineInputBorder(
++                                                borderRadius:
++                                                    BorderRadius.circular(10),
++                                                borderSide: BorderSide(
++                                                  color: scheme.error,
++                                                  width: 1.6,
++                                                ),
++                                              ),
+                                         filled: true,
+                                         fillColor: scheme.surface,
+                                         border: OutlineInputBorder(
+-- 
+2.55.0.windows.3
+

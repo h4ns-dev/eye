@@ -1,0 +1,26 @@
+commit 04b5c76b036ae3a4cd4a884f3665ef5cec74091f
+Author: eye眼 <eye@localhost>
+Date: 2026-09-27 15:49:11 +0800
+
+修输入框清空后的「假 45」+ 校验红字看不见的问题
+
+用户反馈：把时长数字删掉后，框里一直有一个 45。
+
+根因有两层：
+1. 表面是 hintText 写死 '45' —— 清空后浮现的浅灰占位字被读成「值还在」，
+   而用户设置里存的其实是 20 分钟，那个 45 是个假数字。
+2. 真问题：输入框在页面上方、开始按钮在页面最底部，手机点开始的时候
+   键盘弹着、页面已经滚到底，errorText 的红字根本不在视野里 ——
+   用户报的「点了开始没报错」，实际是「报错了但看不见」。
+
+改动（lib/pages/start_page.dart）：
+- hintText 改成「输入分钟数」，不再写死具体数字
+- 空输入单独一支文案「请先填一个提醒间隔」，不再复用 1~600 那句
+- 新增 _revealMinutesField()：校验失败时 Scrollable.ensureVisible
+  把输入框滚进视野；配套加 _scrollController 与 _minutesFieldKey
+- 输入框加红边（enabledBorder / focusedBorder），别只靠下方小字
+- 顺手做输入归一化（parse 后回写，吃掉前导 0）
+
+
+ lib/pages/start_page.dart | 90 +++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 83 insertions(+), 7 deletions(-)
